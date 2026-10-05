@@ -20,12 +20,12 @@ The training runs on an AWS SLURM cluster with NVIDIA A10G GPUs. The storage and
 ```bash
 git clone git@github.com:7abushahla/qcfs-speck.git /shared/$USER/qcfs-speck
 cd /shared/$USER/qcfs-speck
-bash scripts/cluster/setup-env.sh       # conda env, cu128 torch 2.10.0, import check, unit tests
-bash scripts/cluster/stage-data.sh      # CIFAR-10 (or copies CIFAR10_SOURCE), md5 and split sizes checked
+ENV_PREFIX=/shared/$USER/conda/envs/qcfs-speck bash scripts/cluster/setup-env.sh   # cu128 torch 2.10.0, import check, tests
+CIFAR10_SOURCE=<an extracted CIFAR-10 folder> bash scripts/cluster/stage-data.sh   # or download; md5 and sizes checked
 sbatch scripts/cluster/verify_gpu.sh    # 15 minutes; then read logs/slurm/qs-verify-<jobid>.out
 ```
 
-`setup-env.sh` asserts that torch is a CUDA 12.8 build. Default PyPI wheels are CUDA 13 builds; they install cleanly and then abort on a compute node with "driver is too old". If `$HOME` has under 10 GB free it stops and tells you to point conda's `envs_dirs` and `pkgs_dirs` at `/shared`.
+`setup-env.sh` asserts that torch is a CUDA 12.8 build. Default PyPI wheels are CUDA 13 builds; they install cleanly and then abort on a compute node with "driver is too old". `$HOME` is nearly full on this cluster, so build the env on `/shared` with `ENV_PREFIX=/shared/$USER/conda/envs/qcfs-speck bash scripts/cluster/setup-env.sh`. The script appends that folder to conda's `envs_dirs`, so the env still activates by name and the generated jobs need no `--env` flag.
 
 Any existing conda env with torch 2.10.0 (cu128) and `requirements-train.txt` also works; pass its name or absolute path to `make_sweep.py --env`.
 

@@ -14,6 +14,11 @@
 set -euo pipefail
 
 ENV_NAME="${ENV_NAME:-qcfs-speck}"
+# When $HOME is nearly full, build the env on shared storage instead, e.g.
+#   ENV_PREFIX=/shared/$USER/conda/envs/qcfs-speck bash scripts/cluster/setup-env.sh
+# Its parent folder is APPENDED to conda's envs_dirs, so `conda activate qcfs-speck` still
+# works by name while every other env keeps its location. The basename must be $ENV_NAME.
+ENV_PREFIX="${ENV_PREFIX:-}"
 CONDA_SH="${CONDA_SH:-/opt/miniconda/etc/profile.d/conda.sh}"
 TORCH_VERSION="${TORCH_VERSION:-2.10.0}"
 TORCHVISION_VERSION="${TORCHVISION_VERSION:-0.25.0}"
@@ -24,11 +29,10 @@ cd "$REPO_ROOT"
 
 # $HOME is NFS and nearly full on this cluster. A conda env is several GB.
 home_avail=$(df -BG --output=avail "$HOME" 2>/dev/null | tail -1 | tr -dc '0-9')
-if [[ -n "${home_avail:-}" && "$home_avail" -lt 10 ]]; then
+if [[ -z "$ENV_PREFIX" && -n "${home_avail:-}" && "$home_avail" -lt 10 ]]; then
     echo "[setup-env] WARNING: \$HOME has only ${home_avail}G free."
-    echo "[setup-env] Point conda at shared storage before continuing, e.g.:"
-    echo "[setup-env]   conda config --add envs_dirs /shared/\$USER/conda/envs"
-    echo "[setup-env]   conda config --add pkgs_dirs /shared/\$USER/conda/pkgs"
+    echo "[setup-env] Build the env on shared storage instead:"
+    echo "[setup-env]   ENV_PREFIX=/shared/\$USER/conda/envs/${ENV_NAME} bash scripts/cluster/setup-env.sh"
     echo "[setup-env] Continuing in 10s (Ctrl-C to abort)..."
     sleep 10
 fi
@@ -38,6 +42,11 @@ source "$CONDA_SH"
 
 if conda env list | grep -qE "^${ENV_NAME}\s"; then
     echo "[setup-env] env '${ENV_NAME}' already exists; reusing it (remove it first to rebuild)"
+elif [[ -n "$ENV_PREFIX" ]]; then
+    [[ "$(basename "$ENV_PREFIX")" == "$ENV_NAME" ]] || { echo "[setup-env] FATAL: ENV_PREFIX must end in /$ENV_NAME" >&2; exit 1; }
+    conda create -y -p "$ENV_PREFIX" python=3.12
+    conda config --show envs_dirs | grep -qF -- "$(dirname "$ENV_PREFIX")" \
+        || conda config --append envs_dirs "$(dirname "$ENV_PREFIX")"
 else
     conda create -y -n "$ENV_NAME" python=3.12
 fi
