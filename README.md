@@ -2,11 +2,7 @@
 
 _Hamza A. Abushahla, Dr. Mohamed I. AlHajri, and Dr. Yahya Zweiri_
 
-<sub>Department of Computer Science and Engineering, American University of Sharjah, Sharjah, UAE; Advanced Research and Innovation Center (ARIC), Khalifa University of Science and Technology, Abu Dhabi, UAE; Kumrah AI, Abu Dhabi, UAE</sub>
-
 This repository contains the code, launchers and measured results for the paper "Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution", in preparation for the Neuro-Inspired Computational Elements Conference (NICE 2027).
-
-> **Status.** In preparation. Only the matched identity results (Table I) are measured so far; every other result is produced by the implementation milestones as they run.
 
 ## 📌 Overview
 
