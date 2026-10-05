@@ -1,9 +1,9 @@
 """
-Shared CIFAR-10 loaders for QCFS and Matched-LSQ *sweep* scripts only.
+Shared CIFAR-10 loaders for QCFS and QCFSActQ *sweep* scripts only.
 
 Both sweeps must use the same root, transforms, and DataLoader options so
 comparisons are fair.  (Training still differs between methods — different
-graphs — so ANN numbers need not match across QCFS vs MatchedLSQ even with
+graphs — so ANN numbers need not match across QCFS vs QCFSActQ even with
 the same seed.)
 
 Default root: ``$CIFAR10_ROOT`` if set, else ``data/cifar10``.

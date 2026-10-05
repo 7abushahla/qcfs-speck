@@ -1,7 +1,7 @@
 """
 QCFS seed sweep: train + ANN eval + SNN eval for multiple seeds.
 
-Uses ``build_qcfs_equiv_model(arch, "if", …)`` — same factory as Matched-LSQ
+Uses ``build_qcfs_equiv_model(arch, "if", …)`` — same factory as QCFSActQ
 (``arch=resnet18`` default preserves legacy ``QCFS_L{L}_seed{seed}`` names).
 
 After all jobs finish, aggregate with:

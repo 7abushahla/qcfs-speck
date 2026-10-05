@@ -1,5 +1,5 @@
 """
-Unified SNN evaluation for QCFS-IF and Matched-LSQ.
+Unified SNN evaluation for QCFS-IF and QCFSActQ.
 
 **One canonical route** (same conversion, neurons, and ``eval_snn_sj`` loop as QCFS):
 
@@ -30,7 +30,7 @@ import torch
 import torch.nn as nn
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-for _p in (REPO_ROOT / "QCFS", REPO_ROOT / "MatchedLSQ", REPO_ROOT / "common"):
+for _p in (REPO_ROOT / "QCFS", REPO_ROOT / "QCFSActQ", REPO_ROOT / "common"):
     _s = str(_p)
     if _s not in sys.path:
         sys.path.insert(0, _s)

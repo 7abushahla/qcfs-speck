@@ -8,7 +8,7 @@ one template, and the filename encodes the configuration. Edit this generator,
 never a generated file.
 
   # one job per arm, every arm on its own GPU in parallel
-  python scripts/make_sweep.py --methods QCFS,MatchedLSQ --archs vgg16 \\
+  python scripts/make_sweep.py --methods QCFS,QCFSActQ --archs vgg16 \\
       --Ls 3,15,255 --seeds 42,43,44 --name rung2-vgg16
 
   # three arms back to back per job (--time must cover all three)
@@ -23,7 +23,7 @@ repository root:
 
   bash sweeps/<name>/submit_all.sh
 
-Each arm runs {QCFS,MatchedLSQ}/sweep_seeds.py for one seed. The runner skips
+Each arm runs {QCFS,QCFSActQ}/sweep_seeds.py for one seed. The runner skips
 a seed whose result JSON already exists, so a job resubmitted after a crash or
 a walltime kill repeats only the unfinished arms. A failing arm does not abort
 the arms after it; the job reports every arm and exits nonzero if any failed.
@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-METHODS = ("QCFS", "MatchedLSQ")
+METHODS = ("QCFS", "QCFSActQ")
 CLUSTER = dict(account="acc-mialhajri", partition="gpu", conda_sh="/opt/miniconda/etc/profile.d/conda.sh")
 
 
@@ -95,7 +95,7 @@ if [[ -n "${{SLURM_SUBMIT_DIR:-}}" ]]; then cd "$SLURM_SUBMIT_DIR"
 else cd "$(cd "$(dirname "${{BASH_SOURCE[0]}}")/../.." && pwd)"; fi
 
 # SLURM_SUBMIT_DIR is wherever sbatch was invoked. Fail now, not after the queue wait.
-[[ -f QCFS/sweep_seeds.py && -f MatchedLSQ/sweep_seeds.py && -d common ]] || {{
+[[ -f QCFS/sweep_seeds.py && -f QCFSActQ/sweep_seeds.py && -d common ]] || {{
     echo "[FATAL] not at the repo root: $PWD"
     echo "        submit from the repo root, e.g.  sbatch sweeps/<name>/<job>.sh"
     exit 1
@@ -193,7 +193,7 @@ def _csv(s: str) -> list[str]:
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--methods", default="QCFS,MatchedLSQ", help=f"comma list from {METHODS}")
+    p.add_argument("--methods", default="QCFS,QCFSActQ", help=f"comma list from {METHODS}")
     p.add_argument("--archs", default="vgg16", help="comma list, each passed to sweep_seeds.py --arch")
     p.add_argument("--Ls", default="3,15,255", help="comma list of quantization levels")
     p.add_argument("--seeds", default="42,43,44", help="comma list of seeds")

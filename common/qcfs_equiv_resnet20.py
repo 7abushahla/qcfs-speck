@@ -1,5 +1,5 @@
 """
-CIFAR ResNet-20: QCFS ``Models.ResNet.resnet20`` (IF) vs Matched-LSQ (ReLU→QCFSActQ).
+CIFAR ResNet-20: QCFS ``Models.ResNet.resnet20`` (IF) vs QCFSActQ (ReLU→QCFSActQ).
 
 Delegates to :mod:`qcfs_equiv_models` with ``arch=\"resnet20\"``.
 

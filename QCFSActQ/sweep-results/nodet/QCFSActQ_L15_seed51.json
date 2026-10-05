@@ -1,0 +1,20 @@
+{
+  "method": "QCFSActQ",
+  "arch": "resnet18",
+  "L": 15,
+  "seed": 51,
+  "epochs": 300,
+  "det": false,
+  "ann_acc": 96.76,
+  "snn_acc": {
+    "2": 79.68,
+    "3": 84.93,
+    "4": 88.14,
+    "8": 93.55,
+    "15": 95.57,
+    "16": 95.7,
+    "32": 96.39
+  },
+  "train_time_s": 13691.2,
+  "results_tag": "nodet"
+}

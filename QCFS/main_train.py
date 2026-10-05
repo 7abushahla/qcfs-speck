@@ -19,7 +19,7 @@ parser.add_argument('-j','--workers', default=4, type=int, metavar='N',
 parser.add_argument('--det', action='store_true', default=False,
                     help='Deterministic mode: cudnn.deterministic=True, '
                          'cudnn.benchmark=False, num_workers=0. '
-                         'Use for QCFS vs Matched-LSQ comparison runs. '
+                         'Use for QCFS vs QCFSActQ comparison runs. '
                          'Slower (~20-40%%) but eliminates all controllable '
                          'stochasticity. Isolated generator and Python/numpy '
                          'reseeding are always active regardless of this flag.')
@@ -34,7 +34,7 @@ parser.add_argument('-arch','--model',default='vgg16',type=str,help='model')
 parser.add_argument('--tv', action='store_true', default=True,
                     help='Use standard torchvision ResNet with ReLU→IF (default). '
                          'Produces identical computation to the custom QCFS ResNet '
-                         'but shares the same base implementation as Matched-LSQ.')
+                         'but shares the same base implementation as QCFSActQ.')
 parser.add_argument('--custom-arch', dest='tv', action='store_false',
                     help='Use the original hand-written QCFS ResNet from Models/ResNet.py. '
                          'For backward compatibility with old checkpoints only.')

@@ -6,7 +6,7 @@ Delegates to :mod:`qcfs_equiv_models` with ``arch=\"resnet18\"`` so the unified
 factory can add more backbones without breaking this entry point.
 
   * ``mode=\"if\"``     — QCFS ``QCFSResNet`` (IF modules, same graph as QCFS sweep).
-  * ``mode=\"matched\"`` — ReLU + ``QCFSActQ`` + shared-quant split (Matched-LSQ).
+  * ``mode=\"matched\"`` — ReLU + ``QCFSActQ`` + shared-quant split (QCFSActQ).
 
 ``L_to_bits`` is re-exported from :mod:`qcfs_equiv_models` for backward compatibility.
 """
@@ -34,7 +34,7 @@ def build_resnet18_cifar(
     Parameters
     ----------
     mode
-        ``\"if\"`` for fused IF (QCFS), ``\"matched\"`` for ReLU+QCFSActQ (Matched-LSQ).
+        ``\"if\"`` for fused IF (QCFS), ``\"matched\"`` for ReLU+QCFSActQ (QCFSActQ).
     L
         QCFS quantization level (e.g. 3, 15, 255 for 2/4/8-bit activations).
     thresh

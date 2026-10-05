@@ -6,4 +6,4 @@ set -u
     echo "[FATAL] not at the repo root: $PWD"; echo "        run  bash sweeps/smoke/submit_all.sh  from the repo root"; exit 1; }
 mkdir -p logs/slurm
 jid=$(sbatch --parsable "sweeps/smoke/QCFS-vgg16-L3-s42.sh") && echo "sweeps/smoke/QCFS-vgg16-L3-s42.sh -> job $jid"
-jid=$(sbatch --parsable "sweeps/smoke/MatchedLSQ-vgg16-L3-s42.sh") && echo "sweeps/smoke/MatchedLSQ-vgg16-L3-s42.sh -> job $jid"
+jid=$(sbatch --parsable "sweeps/smoke/QCFSActQ-vgg16-L3-s42.sh") && echo "sweeps/smoke/QCFSActQ-vgg16-L3-s42.sh -> job $jid"

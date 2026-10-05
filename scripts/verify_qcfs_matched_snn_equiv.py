@@ -34,7 +34,7 @@ import torch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "QCFS"))
-sys.path.insert(0, str(REPO_ROOT / "MatchedLSQ"))
+sys.path.insert(0, str(REPO_ROOT / "QCFSActQ"))
 sys.path.insert(0, str(REPO_ROOT / "common"))
 
 from qcfs_equiv_models import SUPPORTED_ARCHS, build_qcfs_equiv_model

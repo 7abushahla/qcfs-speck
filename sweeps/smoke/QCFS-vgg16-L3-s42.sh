@@ -28,7 +28,7 @@ if [[ -n "${SLURM_SUBMIT_DIR:-}" ]]; then cd "$SLURM_SUBMIT_DIR"
 else cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; fi
 
 # SLURM_SUBMIT_DIR is wherever sbatch was invoked. Fail now, not after the queue wait.
-[[ -f QCFS/sweep_seeds.py && -f MatchedLSQ/sweep_seeds.py && -d common ]] || {
+[[ -f QCFS/sweep_seeds.py && -f QCFSActQ/sweep_seeds.py && -d common ]] || {
     echo "[FATAL] not at the repo root: $PWD"
     echo "        submit from the repo root, e.g.  sbatch sweeps/<name>/<job>.sh"
     exit 1

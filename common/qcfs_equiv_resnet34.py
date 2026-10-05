@@ -5,7 +5,7 @@ activation path differs.
 Delegates to :mod:`qcfs_equiv_models` with ``arch=\"resnet34\"``.
 
   * ``mode=\"if\"``     — ``QCFSResNet34`` (IF modules).
-  * ``mode=\"matched\"`` — ReLU + ``QCFSActQ`` + shared-quant split (Matched-LSQ).
+  * ``mode=\"matched\"`` — ReLU + ``QCFSActQ`` + shared-quant split (QCFSActQ).
 
 ``L_to_bits`` is re-exported from :mod:`qcfs_equiv_models` for backward compatibility.
 """

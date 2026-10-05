@@ -10,11 +10,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "QCFS"), str(ROOT / "MatchedLSQ"), str(ROOT / "common")]
+sys.path[:0] = [str(ROOT / "QCFS"), str(ROOT / "QCFSActQ"), str(ROOT / "common")]
 
 MODULES = [
     "Models", "Models.layer", "Preprocess", "utils", "sj_compat",           # QCFS
-    "qcfs_act_q", "matched_resnet_builder", "matched_vgg_builder",          # MatchedLSQ
+    "qcfs_act_q", "matched_resnet_builder", "matched_vgg_builder",          # QCFSActQ
     "qcfs_equiv_models", "qcfs_snn_pipeline", "sweep_cifar10",              # common
 ]
 

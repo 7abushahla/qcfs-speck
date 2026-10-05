@@ -8,7 +8,7 @@ The training runs on an AWS SLURM cluster with NVIDIA A10G GPUs. The storage and
 |---|---|
 | Repository | anywhere on `/shared`; everything lives inside it |
 | CIFAR-10 | `<repo>/data/cifar10` (gitignored), fetched by `scripts/cluster/stage-data.sh` |
-| Results | `QCFS/sweep-results/`, `MatchedLSQ/sweep-results/` (JSON committed, `.pth` not) |
+| Results | `QCFS/sweep-results/`, `QCFSActQ/sweep-results/` (JSON committed, `.pth` not) |
 | SLURM logs | `logs/slurm/<job-name>-<jobid>.out` (gitignored) |
 | Conda | `/opt/miniconda/etc/profile.d/conda.sh`, env `qcfs-speck` |
 | SLURM | `--account=acc-mialhajri --partition=gpu --gres=gpu:1` |
@@ -35,7 +35,7 @@ Launchers are generated, never hand-written, so the arms of a sweep cannot drift
 
 ```bash
 # every arm on its own GPU: 2 methods x 3 L x 3 seeds = 18 jobs
-python scripts/make_sweep.py --methods QCFS,MatchedLSQ --archs vgg16 \
+python scripts/make_sweep.py --methods QCFS,QCFSActQ --archs vgg16 \
     --Ls 3,15,255 --seeds 42,43,44 --name vgg16-paired
 bash sweeps/vgg16-paired/submit_all.sh
 

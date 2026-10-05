@@ -1,7 +1,7 @@
 """
-Aggregate seed sweep results from QCFS and Matched-LSQ experiments.
+Aggregate seed sweep results from QCFS and QCFSActQ experiments.
 
-Reads JSON result files from QCFS/sweep-results/ and MatchedLSQ/sweep-results/
+Reads JSON result files from QCFS/sweep-results/ and QCFSActQ/sweep-results/
 (or from sweep-results/<tag>/ when using --results-tag, e.g. nodet runs without --det),
 computes mean ± std across seeds, and prints publication-ready tables.
 
@@ -41,10 +41,10 @@ def _default_arch():
 
 
 def sweep_results_dirs(results_tag: str | None) -> list[tuple[str, Path]]:
-    """QCFS and MatchedLSQ result directories; optional subfolder ``tag`` under sweep-results."""
+    """QCFS and QCFSActQ result directories; optional subfolder ``tag`` under sweep-results."""
     base_pairs = [
         ("QCFS",       REPO_ROOT / "QCFS" / "sweep-results"),
-        ("MatchedLSQ", REPO_ROOT / "MatchedLSQ" / "sweep-results"),
+        ("QCFSActQ", REPO_ROOT / "QCFSActQ" / "sweep-results"),
     ]
     if not results_tag:
         return base_pairs
@@ -118,7 +118,7 @@ def make_default_output_path(
     if len(methods) == 2:
         mpart = "qcfs_matched"
     elif len(methods) == 1:
-        mpart = "qcfs" if methods[0] == "QCFS" else "matchedlsq"
+        mpart = "qcfs" if methods[0] == "QCFS" else "qcfsactq"
     else:
         mpart = "empty"
 
@@ -318,7 +318,7 @@ def main():
     parser.add_argument("--L", type=int, default=None,
                         help="Filter by L value (e.g. 3, 15, 255)")
     parser.add_argument("--method", type=str, default=None,
-                        choices=["QCFS", "MatchedLSQ"],
+                        choices=["QCFS", "QCFSActQ"],
                         help="Filter by method")
     parser.add_argument(
         "--arch",
@@ -344,7 +344,7 @@ def main():
         type=str,
         default=None,
         metavar="NAME",
-        help="Read JSON from sweep-results/NAME/ under QCFS and MatchedLSQ (default: sweep-results/)",
+        help="Read JSON from sweep-results/NAME/ under QCFS and QCFSActQ (default: sweep-results/)",
     )
     args = parser.parse_args()
 

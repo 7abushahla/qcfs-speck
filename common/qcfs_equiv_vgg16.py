@@ -5,7 +5,7 @@ Delegates to :mod:`qcfs_equiv_models` with ``arch=\"vgg16\"`` — mirrors
 :mod:`qcfs_equiv_resnet18` which fixes ``arch=\"resnet18\"``.
 
   * ``mode=\"if\"``     — ``QCFSVGG16`` (IF modules, torchvision ``vgg16_bn`` stack).
-  * ``mode=\"matched\"`` — ReLU + ``QCFSActQ`` + shared-quant split (Matched-LSQ).
+  * ``mode=\"matched\"`` — ReLU + ``QCFSActQ`` + shared-quant split (QCFSActQ).
 
 ``L_to_bits`` is re-exported from :mod:`qcfs_equiv_models` for backward compatibility.
 """

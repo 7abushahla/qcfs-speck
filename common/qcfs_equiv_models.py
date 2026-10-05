@@ -1,5 +1,5 @@
 """
-Unified factory for QCFS-IF vs Matched-LSQ (same dataset head / topology per arch).
+Unified factory for QCFS-IF vs QCFSActQ (same dataset head / topology per arch).
 
   * ``arch=\"resnet18\"`` — CIFAR ResNet18 (torchvision stem); default for all legacy sweeps.
   * ``arch=\"resnet34\"`` — CIFAR ResNet34 (torchvision stem; same recipe as ResNet18).
@@ -13,7 +13,7 @@ Unified factory for QCFS-IF vs Matched-LSQ (same dataset head / topology per arc
   * ``mode=\"if\"``       — QCFS ``IF`` activations.
   * ``mode=\"matched\"``  — ``QCFSActQ`` (+ FX split where needed).
 
-**Sweeps (QCFS / Matched-LSQ):** ``--arch`` only switches the model from this factory,
+**Sweeps (QCFS / QCFSActQ):** ``--arch`` only switches the model from this factory,
 result stems (legacy naming for ``resnet18`` only), and SNN conversion staging.
 Everything else is shared with ResNet18: ``seed_all``, ``init_weights_fixed``,
 ``--data-root`` / ``$CIFAR10_ROOT``, and ``get_sweep_cifar10_loaders`` (same CIFAR-10
@@ -53,7 +53,7 @@ def _ensure_qcfs_path() -> None:
 
 
 def _ensure_matched_path() -> None:
-    p = str(REPO_ROOT / "MatchedLSQ")
+    p = str(REPO_ROOT / "QCFSActQ")
     if p not in sys.path:
         sys.path.insert(0, p)
 

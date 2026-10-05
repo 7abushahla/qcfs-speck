@@ -24,7 +24,7 @@ Deploying artificial neural networks (ANNs) as spiking neural networks (SNNs) on
 ```text
 qcfs-speck/
 ├── QCFS/            QCFS training (IF activation, models, sweep runner sweep_seeds.py)
-├── MatchedLSQ/      the independent QAT module QCFSActQ and its matched builders
+├── QCFSActQ/      the independent QAT module QCFSActQ and its matched builders
 ├── common/          shared factory, canonical ANN-to-SNN pipeline, CIFAR-10 loaders
 ├── Speck/    Speck deployment: sinabs, samna and Specksim env, arm-and-check fixture, cost runs
 ├── scripts/
@@ -42,7 +42,7 @@ qcfs-speck/
 └── requirements-train.txt   training env, pip route
 ```
 
-Per-seed results are JSON files under `QCFS/sweep-results/` and `MatchedLSQ/sweep-results/` and are committed. Checkpoints are not.
+Per-seed results are JSON files under `QCFS/sweep-results/` and `QCFSActQ/sweep-results/` and are committed. Checkpoints are not.
 
 ---
 
@@ -79,7 +79,7 @@ sinabs 3.1.3 and spikingjelly are installed from git at pinned commits; samna 0.
 bash scripts/cluster/stage-data.sh          # CIFAR-10 into data/cifar10 (login node)
 sbatch scripts/cluster/verify_gpu.sh        # one-batch check on a GPU node
 
-python scripts/make_sweep.py --methods QCFS,MatchedLSQ --archs vgg16 \
+python scripts/make_sweep.py --methods QCFS,QCFSActQ --archs vgg16 \
     --Ls 3,15,255 --seeds 42,43,44 --name vgg16-paired
 bash sweeps/vgg16-paired/submit_all.sh      # one GPU per arm
 

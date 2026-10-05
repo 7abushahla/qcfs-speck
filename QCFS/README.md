@@ -155,9 +155,9 @@ Add `--asym-weights` to use asymmetric quantization with a zero-point z.
 
 ---
 
-## Seed sweeps (QCFS vs Matched-LSQ)
+## Seed sweeps (QCFS vs QCFSActQ)
 
-For **controlled comparison** with **Matched-LSQ**, QCFS and Matched use the **same** sweep stack; only **`--arch`** selects the backbone (default `resnet18`; also `resnet20`, `resnet34`, `vgg16`).
+For **controlled comparison** with **QCFSActQ**, QCFS and Matched use the **same** sweep stack; only **`--arch`** selects the backbone (default `resnet18`; also `resnet20`, `resnet34`, `vgg16`).
 
 - **`sweep_seeds.py`** calls `common/qcfs_equiv_models.build_qcfs_equiv_model(arch, "if", L, …)` — not a duplicate model definition.
 - Training uses **`init_weights_fixed`** from `Models/__init__.py` (lexicographic name order for Conv/Linear/BN, so same seed → identical weights as the Matched sweep — see the top-level `README.md`).  Applies to **ResNet-20** (`resnet20`) the same as torchvision stems when module names align with the Matched build.

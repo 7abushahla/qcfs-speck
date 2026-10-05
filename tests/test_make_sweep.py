@@ -14,12 +14,12 @@ from make_sweep import Arm, expand_arms, pack_jobs, render_job, write_sweep  # n
 
 
 def test_expand_arms_order_and_count():
-    arms = expand_arms(methods=["QCFS", "MatchedLSQ"], archs=["vgg16"], Ls=[3, 15, 255], seeds=[42, 43, 44])
+    arms = expand_arms(methods=["QCFS", "QCFSActQ"], archs=["vgg16"], Ls=[3, 15, 255], seeds=[42, 43, 44])
     assert len(arms) == 18
     # seeds innermost: a job cut short by the walltime leaves whole (method, arch, L) cells
     assert [a.seed for a in arms[:3]] == [42, 43, 44]
     assert arms[0] == Arm("QCFS", "vgg16", 3, 42)
-    assert arms[-1] == Arm("MatchedLSQ", "vgg16", 255, 44)
+    assert arms[-1] == Arm("QCFSActQ", "vgg16", 255, 44)
 
 
 def test_expand_arms_rejects_unknown_method():
@@ -39,7 +39,7 @@ def test_pack_jobs():
 
 
 def test_render_job_contents():
-    arms = [Arm("MatchedLSQ", "vgg16", 15, 43)]
+    arms = [Arm("QCFSActQ", "vgg16", 15, 43)]
     text = render_job(arms, job_name="qs-test", time="24:00:00", mem="8G", cpus=4, env="qcfs-speck",
                       epochs=300, batch_size=300, lr=0.1, wd=5e-4, workers=0, det=True,
                       results_tag="nice", extra="--pixel-bits 4")
@@ -54,7 +54,7 @@ def test_render_job_contents():
         "#SBATCH --output=logs/slurm/%x-%j.out",
         "export CUBLAS_WORKSPACE_CONFIG=:4096:8",
         'export CIFAR10_ROOT="$REPO_ROOT/data/cifar10"',
-        "MatchedLSQ/sweep_seeds.py",
+        "QCFSActQ/sweep_seeds.py",
         "--arch=vgg16",
         "--seeds=43",
         "--L=15",
@@ -80,7 +80,7 @@ def test_render_job_without_det_or_tag():
 
 def test_write_sweep_files_parse_and_are_deterministic():
     with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
-        argv = ["--methods", "QCFS,MatchedLSQ", "--archs", "vgg16", "--Ls", "3,15", "--seeds", "42,43",
+        argv = ["--methods", "QCFS,QCFSActQ", "--archs", "vgg16", "--Ls", "3,15", "--seeds", "42,43",
                 "--group-size", "2", "--name", "smoke"]
         paths1 = write_sweep(argv + ["--out", d1])
         paths2 = write_sweep(argv + ["--out", d2])
