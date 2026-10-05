@@ -21,6 +21,17 @@ conda activate "$ENV_NAME"
 [[ "$(basename "$CONDA_PREFIX")" == "$ENV_NAME" ]] || { echo "[stage-data] FATAL: wrong env" >&2; exit 1; }
 
 mkdir -p "$DATA"
+
+# The thesis repository on /shared already holds the CIFAR-10 copy every thesis result was trained on.
+# Reuse it when present: the upstream host moved to cave.cs.toronto.edu (HTTP 301) in 2026 and is slow,
+# and an interrupted download once left a truncated archive behind.
+CIFAR10_SOURCE="${CIFAR10_SOURCE:-/shared/b00090279/Thesis-Folder/Thesis/data/cifar10}"
+if [[ ! -f "$DATA/cifar-10-batches-py/data_batch_5" && -f "$CIFAR10_SOURCE/cifar-10-batches-py/data_batch_5" ]]; then
+    echo "[stage-data] copying $CIFAR10_SOURCE/cifar-10-batches-py"
+    rsync -a "$CIFAR10_SOURCE/cifar-10-batches-py" "$DATA/"
+fi
+
+# download=True checks the md5 of every batch and fetches only if one is missing or corrupt.
 python - "$DATA" <<'PY'
 import sys
 from torchvision.datasets import CIFAR10

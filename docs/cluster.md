@@ -21,7 +21,7 @@ The same AWS SLURM cluster as [PCD-YOLO](https://github.com/7abushahla/PCD-YOLO)
 git clone git@github.com:7abushahla/qcfs-speck.git /shared/$USER/qcfs-speck
 cd /shared/$USER/qcfs-speck
 bash scripts/cluster/setup-env.sh       # conda env, cu128 torch 2.10.0, import check, unit tests
-bash scripts/cluster/stage-data.sh      # CIFAR-10, split sizes asserted
+bash scripts/cluster/stage-data.sh      # CIFAR-10 (reuses the thesis copy on /shared), md5 and split sizes checked
 sbatch scripts/cluster/verify_gpu.sh    # 15 minutes; then read logs/slurm/qs-verify-<jobid>.out
 ```
 
