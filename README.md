@@ -1,19 +1,21 @@
-# From Quantization-Aware ANN-to-SNN Conversion to Neuromorphic Execution
+# Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution
 
-_Hamza A. Abushahla and Dr. Mohamed I. AlHajri_
+_Hamza A. Abushahla, Dr. Mohamed I. AlHajri, and Dr. Yahya Zweiri_
 
-This repository contains the code, launchers and measured results for the paper "From Quantization-Aware ANN-to-SNN Conversion to Neuromorphic Execution", in preparation for the Neuro-Inspired Computational Elements Conference (NICE 2027).
+<sub>Department of Computer Science and Engineering, American University of Sharjah, Sharjah, UAE; Advanced Research and Innovation Center (ARIC), Khalifa University of Science and Technology, Abu Dhabi, UAE; Kumrah AI, Abu Dhabi, UAE</sub>
 
-> **Status.** In preparation. The repository was bootstrapped on 5 October 2026 from the thesis code at the commit in [`docs/THESIS_COPY_POINT.txt`](docs/THESIS_COPY_POINT.txt). Only the identity results (Table I) are measured so far; every other table is produced by the milestones below as they run.
+This repository contains the code, launchers and measured results for the paper "Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution", in preparation for the Neuro-Inspired Computational Elements Conference (NICE 2027).
+
+> **Status.** In preparation. The repository was bootstrapped on 5 October 2026 from the thesis code at the commit in [`docs/THESIS_COPY_POINT.txt`](docs/THESIS_COPY_POINT.txt). Only the matched identity results (Table I) are measured so far; every other result is produced by the implementation milestones as they run.
 
 ## 📌 Overview
 
-The paper takes the quantization clip-floor-shift (QCFS) activation for ANN-to-SNN conversion from training to execution on SynSense's Speck neuromorphic processor, on CIFAR-10.
+Deploying artificial neural networks (ANNs) as spiking neural networks (SNNs) on neuromorphic processors requires matching both numerical precision and neural execution behavior. This work connects quantization-aware ANN-to-SNN conversion to event-triggered execution, using SynSense Speck as the experimental platform, on CIFAR-10.
 
-- **QCFS is activation quantization-aware training.** In ANN mode the QCFS activation is standard fake quantization with a floor plus one half rounding, so QCFS and an independent quantization-aware training module train to bit-identical networks under the same seed. Verified on ResNet-18 and VGG-16 over ten seeds and three quantization levels (`results/rung1/`).
-- **Full QAT in the chip's format.** Weights are quantized per tensor with a scale tied to each layer's integer threshold, so the trained network maps onto Speck's int8 weights and one threshold per layer without a further rounding step. Two chip-shaped networks are trained, a full-QAT VGG-16 for Specksim and a width-trimmed VGG-8 (six convolutions, two fully connected layers) for the Speck2f development kit.
-- **Controlled execution.** An event-driven processor does not run the time-stepped SNN that conversion assumes. Arm-and-check tokens (proof in [`docs/arm-and-check-tokens.pdf`](docs/arm-and-check-tokens.pdf)) restore per-step execution, and a completion schedule realizes the terminal spike counts, with the neuron, the input encoding and the readout unchanged.
-- **Measured cost.** Latency and energy are measured on the kit for native execution, per-step control and completion, with the configuration overhead charged to the method.
+- **Training basis.** Quantization clip-floor-shift (QCFS) activations are combined with weight quantization-aware training. A matched activation-quantizer correspondence supplies the training basis: matched ResNet-18 and VGG-16 runs produce identical mean accuracy and standard deviation across the two activation implementations and their converted SNNs (`results/rung1/`).
+- **Integer mapping.** The trained parameters map to integer synaptic increments, thresholds and membrane states in Speck's format.
+- **Controlled execution.** Control events establish accumulation and firing boundaries on the event-triggered processor (proof of the token construction in [`docs/arm-and-check-tokens.pdf`](docs/arm-and-check-tokens.pdf)). Per-step control preserves the ordinary converted SNN, while layerwise completion recovers the represented quantized ANN under the stated ordering and state-range conditions.
+- **Deployment evaluation.** The model is followed through integer mapping, simulation (Specksim) and hardware (Speck2f development kit), comparing native execution with both controlled schedules in accuracy, latency and energy.
 
 ---
 
@@ -104,3 +106,4 @@ Specksim and dev-kit runners for the two chip-shaped networks are added in Miles
 The citation will be added on acceptance. You can reach out through email to:
 - Hamza A. Abushahla - b00090279@aus.edu
 - Dr. Mohamed I. AlHajri - mialhajri@aus.edu
+- Dr. Yahya Zweiri - yahya.zweiri@ku.ac.ae
