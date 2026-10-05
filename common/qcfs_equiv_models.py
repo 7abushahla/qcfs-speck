@@ -34,12 +34,14 @@ from typing import Literal
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-ArchName = Literal["resnet18", "resnet20", "resnet34", "vgg16", "compact"]
+ArchName = Literal["resnet18", "resnet20", "resnet34", "vgg16", "compact", "vgg8_speck", "vgg16_speck"]
 ModeName = Literal["if", "matched"]
 
 # Sweep choices remain the four comparable IF/Matched backbones. The compact
 # IF-only deployment fixture is intentionally excluded from training sweeps.
-SUPPORTED_ARCHS: tuple[ArchName, ...] = ("resnet18", "resnet20", "resnet34", "vgg16")
+SUPPORTED_ARCHS: tuple[ArchName, ...] = ("resnet18", "resnet20", "resnet34", "vgg16", "vgg8_speck", "vgg16_speck")
+# Chip-shaped networks (no batch norm, no biases, threshold-tied per-tensor weight quantizer, k-bit pixels).
+SPECK_ARCHS: tuple[ArchName, ...] = ("vgg8_speck", "vgg16_speck")
 
 
 def L_to_bits(L: int) -> int:
@@ -65,6 +67,9 @@ def build_qcfs_equiv_model(
     num_classes: int = 10,
     thresh: float = 8.0,
     use_round: bool = False,
+    k: int = 4,
+    theta_ints=None,
+    dropout: float | None = None,
 ):
     """
     Build one CIFAR model: QCFS IF path or Matched QAT path.
@@ -83,8 +88,31 @@ def build_qcfs_equiv_model(
         Matched-only ablation: use ``torch_round_ste(x·L)/L`` (torch.round
         banker's rounding STE) instead of the default ``floor_ste(x·L+0.5)/L``.
         Ignored for ``mode="if"``.  Enable via ``--round`` in sweep_seeds.py.
+    k, theta_ints, dropout
+        Speck networks only: pixel bit width, one even integer threshold per layer, dropout after the hidden
+        activations (default 0 for VGG-8, 0.1 for VGG-16).
     """
     _ensure_qcfs_path()
+    if arch in SPECK_ARCHS:
+        from Models import speck
+
+        if mode == "if":
+            from Models.layer import IF
+
+            def make_act(L_, th):
+                return IF(L=L_, thresh=th)
+        elif mode == "matched":
+            _ensure_matched_path()
+            from qcfs_act_q import QCFSActQ
+
+            def make_act(L_, th):
+                return QCFSActQ(nbits=L_to_bits(L_), init_thresh=th, use_round=use_round)
+        else:
+            raise ValueError(f"Unsupported mode={mode!r}")
+        builder = speck.vgg8_speck if arch == "vgg8_speck" else speck.vgg16_speck
+        extra = {} if dropout is None else dict(dropout=dropout)
+        return builder(num_classes=num_classes, L=L, k=k, theta_ints=theta_ints, make_act=make_act,
+                       thresh=thresh, **extra)
     if arch == "compact" and mode == "if":
         from Models.Compact import CompactQCFS
 

@@ -44,6 +44,8 @@ def _infer_num_classes(m_if: nn.Module) -> int:
     """ResNet uses ``fc``; VGG uses last ``Linear`` in ``classifier``."""
     if hasattr(m_if, "fc") and isinstance(m_if.fc, nn.Linear):
         return int(m_if.fc.out_features)
+    if hasattr(m_if, "layer_specs"):  # Speck networks: the classifier is the last convolution
+        return int(m_if.layer_specs()[-1]["cout"])
     if hasattr(m_if, "classifier"):
         for m in reversed(list(m_if.classifier.modules())):
             if isinstance(m, nn.Linear):
@@ -60,7 +62,8 @@ def _fresh_if_shell_like(m_if: nn.Module, arch: str) -> nn.Module:
     L = int(if0.L)
     nc = _infer_num_classes(m_if)
     thresh = float(if0.thresh.detach().flatten()[0].item())
-    m = build_qcfs_equiv_model(arch, "if", L=L, num_classes=nc, thresh=thresh)
+    m = build_qcfs_equiv_model(arch, "if", L=L, num_classes=nc, thresh=thresh,
+                               **getattr(m_if, "speck_kwargs", {}))
     m.load_state_dict(m_if.state_dict(), strict=False)
     return m
 
