@@ -1,6 +1,6 @@
 # Speck toolchain
 
-The local environment for SynSense Speck work: sinabs for quantization and core placement, samna for the chip configuration, the dev-kit driver and the Specksim simulator, and NIR as the interchange format. It replaces the scratch venv of the feasibility study (`00-Vault/02-Notes/general/2026-09-30 02 Speck Event Engine Feasibility and Plan.md`, stage S0).
+The local environment for SynSense Speck work: sinabs for quantization and core placement, samna for the chip configuration, the dev-kit driver and the Specksim simulator, and NIR as the interchange format.
 
 ## What each tool is
 
@@ -25,11 +25,11 @@ samna's wheels are 100 MB and platform specific. The PyPI `samna` is a 15 KB stu
 Run from the repository root. `uv` fetches CPython 3.11.15 if it is missing.
 
 ```bash
-bash Speck-thesis/setup_env.sh
-Speck-thesis/.venv/bin/python Speck-thesis/verify_env.py
+bash Speck/setup_env.sh
+Speck/.venv/bin/python Speck/verify_env.py
 ```
 
-The script installs sinabs and spikingjelly from git at the commits the thesis repository recorded when this repository was copied from it (`docs/THESIS_COPY_POINT.txt`). torch is pinned per platform.
+The script installs sinabs and spikingjelly from git at pinned commits. torch is pinned per platform.
 
 | Platform | torch | spikingjelly NIR exporter |
 | --- | --- | --- |
@@ -48,9 +48,9 @@ Verified on Intel macOS, 2026-09-30, checks 1 to 3 pass and check 4 is skipped. 
 
 ## S0 result
 
-`s0_compact_path.py` takes the compact QCFS test network (untrained, seed 29, L=4, threshold 8, checkpoint weights in {-2..2}) from its checkpoint through sinabs, samna and Specksim, and stops where the device would be opened. Run it with `Speck-thesis/.venv/bin/python Speck-thesis/s0_compact_path.py` (a few minutes). It reads the fixture checkpoint `Speck-thesis/fixtures/compact_qcfs_seed_29.pth`, committed with this repository.
+`s0_compact_path.py` takes the compact QCFS test network (untrained, seed 29, L=4, threshold 8, checkpoint weights in {-2..2}) from its checkpoint through sinabs, samna and Specksim, and stops where the device would be opened. Run it with `Speck/.venv/bin/python Speck/s0_compact_path.py` (a few minutes). It reads the fixture checkpoint `Speck/fixtures/compact_qcfs_seed_29.pth`, committed with this repository.
 
-The network is converted the way QCFS requires. A QCFS spike carries its layer's threshold into the next layer, while a Speck event adds only the weight. So the conv1 and fc weights are the checkpoint integers times the previous threshold (8), as in `SANA-FE-thesis/compact_qcfs_route.py`, and reach |w| = 16. Every membrane starts at half the threshold. A first version of S0 (commits up to `55b907f`) omitted both steps, so its layers 1 and 2 were driven eight times too weakly and its counts do not describe the converted network.
+The network is converted the way QCFS requires. A QCFS spike carries its layer's threshold into the next layer, while a Speck event adds only the weight. So the conv1 and fc weights are the checkpoint integers times the previous threshold (8), and reach |w| = 16. Every membrane starts at half the threshold. A first version of S0 (commits up to `55b907f`) omitted both steps, so its layers 1 and 2 were driven eight times too weakly and its counts do not describe the converted network.
 
 On 2026-09-30 (Ubuntu 24.04, torch 2.7.1+cpu) the script gave 12 PASS, 0 FAIL and 11 INFO lines. The sinabs simulation and its `DynapcnnNetwork` conversion give the same output. The Speck2f configuration holds the scaled integers exactly, on cores 0, 1 and 2, with reset by subtraction and `neurons_initial_value` = 4 on every neuron, and survives a JSON round trip unchanged. Specksim is built from that round-tripped configuration, with each membrane set to the configuration's initial value through `set_v_mem` (`reset_states()` zeroes it, so the script sets it again before the repeat run). Its output is nonzero and repeatable.
 
@@ -88,4 +88,4 @@ Specksim cannot read a samna configuration. `samna.specksim` offers only layer p
 
 **Specksim drops large batches silently.** About 20,000 or more events in one `forward` call return zero output events without an error. Chunk at 5,000 or fewer. Driving the graph one event at a time (write one spike, drain the sink) gives causal order at about 870 events per second.
 
-**No editable installs.** In the thesis repository sinabs and spikingjelly were submodules installed editable in compat mode, because the submodule folders shadowed the packages as empty namespaces from the repository root. Here both are installed from git at pinned commits, so no such folder exists.
+**No editable installs.** sinabs and spikingjelly are installed from git at pinned commits rather than from local source folders. A source folder named `sinabs` or `spikingjelly` at the repository root would shadow the installed package as an empty namespace package.

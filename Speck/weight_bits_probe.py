@@ -10,8 +10,8 @@ using exactly those integers.
 Layer as in h2_tokens_on_chip.py: one 3x3 convolution, 2 data channels, 4 output features, 6x6 -> 4x4, theta = 10,
 four time-steps of 30 random events, check and re-arm channels with all-B kernels, lattice frames, flush channel.
 
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/weight_bits_probe.py
-Results: Speck-thesis/results/weight_bits_probe.json
+Run from the repository root:  Speck/.venv/bin/python Speck/weight_bits_probe.py
+Results: Speck/results/weight_bits_probe.json
 """
 import datetime as dt
 import json

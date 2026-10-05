@@ -1,7 +1,6 @@
 """Arm-and-check token scheme on Specksim: QCFS per-step rule vs native Specksim vs Specksim with tokens.
 
-Seed of step S3 in 00-Vault/02-Notes/general/2026-09-30 05 Timestep-Equivalent Execution on Speck, Feasibility and Plan.md.
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/probe_token_scheme.py [B]
+Run from the repository root:  Speck/.venv/bin/python Speck/probe_token_scheme.py [B]
 Prints, per step, the reference spike count, native Specksim's, the token scheme's, equality flags, and the
 largest membrane error; ends with TOKENS EXACT: True when the scheme reproduces the reference on every neuron.
 

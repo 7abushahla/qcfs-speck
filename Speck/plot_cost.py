@@ -1,6 +1,6 @@
 """Figure for the proof document: dynamic energy per chip rail under the three H5 conditions, and the per-step
 latency of the fixture under tokens against the host gap (the gap sweep of fixture_tokens.cmd_chip).
-Run from the repository root: Speck-thesis/.venv/bin/python Speck-thesis/plot_cost.py"""
+Run from the repository root: Speck/.venv/bin/python Speck/plot_cost.py"""
 import json, pathlib
 import numpy as np
 import matplotlib
@@ -8,7 +8,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-RES = ROOT / "Speck-thesis" / "results"
+RES = ROOT / "Speck" / "results"
 OUT = ROOT / "results" / "figures" / "cost.pdf"
 h5 = json.load(open(RES / "h5_cost.json"))
 plt.rcParams.update({"font.family": "serif", "font.size": 9, "axes.spines.top": False, "axes.spines.right": False})

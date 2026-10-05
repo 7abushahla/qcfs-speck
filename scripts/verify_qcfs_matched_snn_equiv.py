@@ -11,7 +11,7 @@ Two runs should agree: (A) direct from the loaded IF model, (B) IF â†’ Matched â
 staging via ``align_matched_checkpoint_into_if`` then the same conversion.
 If (A) and (B) match, staging is inverse-consistent and the canonical path is sound.
 
-Usage (from ``Thesis/``), same conda env as sweeps (SpikingJelly)::
+Usage (from the repository root), same conda env as sweeps (SpikingJelly)::
 
     source /opt/miniconda/etc/profile.d/conda.sh
     conda activate /shared/b00090279/shared/b00090279/myenv
@@ -20,7 +20,7 @@ Usage (from ``Thesis/``), same conda env as sweeps (SpikingJelly)::
         --ckpt QCFS/sweep-results/QCFS_L3_seed42.pth \\
         --L 3 --sim-len 32 --batch-size 300 --dev 0
 
-Requires CIFAR-10 at ``$CIFAR10_ROOT`` or ``Thesis/data/cifar10``.
+Requires CIFAR-10 at ``$CIFAR10_ROOT`` or ``data/cifar10``.
 """
 
 from __future__ import annotations
@@ -32,10 +32,10 @@ from pathlib import Path
 
 import torch
 
-THESIS_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(THESIS_ROOT / "QCFS"))
-sys.path.insert(0, str(THESIS_ROOT / "MatchedLSQ"))
-sys.path.insert(0, str(THESIS_ROOT / "common"))
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "QCFS"))
+sys.path.insert(0, str(REPO_ROOT / "MatchedLSQ"))
+sys.path.insert(0, str(REPO_ROOT / "common"))
 
 from qcfs_equiv_models import SUPPORTED_ARCHS, build_qcfs_equiv_model
 from qcfs_snn_pipeline import (
@@ -68,7 +68,7 @@ def main() -> None:
         "--data-root",
         type=str,
         default=None,
-        help="CIFAR-10 root (default: $CIFAR10_ROOT or Thesis/data/cifar10)",
+        help="CIFAR-10 root (default: $CIFAR10_ROOT or data/cifar10)",
     )
     p.add_argument(
         "--max-diff-percent",

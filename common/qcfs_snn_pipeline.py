@@ -29,8 +29,8 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
-THESIS_ROOT = Path(__file__).resolve().parent.parent
-for _p in (THESIS_ROOT / "QCFS", THESIS_ROOT / "MatchedLSQ", THESIS_ROOT / "common"):
+REPO_ROOT = Path(__file__).resolve().parent.parent
+for _p in (REPO_ROOT / "QCFS", REPO_ROOT / "MatchedLSQ", REPO_ROOT / "common"):
     _s = str(_p)
     if _s not in sys.path:
         sys.path.insert(0, _s)

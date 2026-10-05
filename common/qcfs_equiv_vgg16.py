@@ -17,7 +17,7 @@ from typing import Literal
 
 from qcfs_equiv_models import L_to_bits, build_qcfs_equiv_model
 
-THESIS_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def build_vgg16_cifar(

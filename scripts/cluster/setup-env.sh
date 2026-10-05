@@ -8,8 +8,8 @@
 # wheels are CUDA 13 builds that install cleanly and abort at import on a
 # compute node with "driver is too old", so torch and torchvision come from
 # PyTorch's cu128 index, and the CUDA build is asserted before anything is
-# queued. torch 2.10.0 is the version every thesis result (Table I) was
-# trained under.
+# queued. torch 2.10.0 is the version the matched identity results (Table I)
+# were trained under.
 
 set -euo pipefail
 

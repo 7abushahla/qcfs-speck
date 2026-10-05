@@ -10,8 +10,8 @@ random events, B = 100, armed start -95. Per step: data, check frame (lattice sp
 a zero-weight flush frame, because the pulse's own update sits in the pipeline tail until a later event releases it
 (h4_tail_vs_pulse.json). States of all 2,048 neurons are read after each step and compared with the QCFS rule.
 
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/aprime_probe.py
-Results: Speck-thesis/results/aprime_probe.json
+Run from the repository root:  Speck/.venv/bin/python Speck/aprime_probe.py
+Results: Speck/results/aprime_probe.json
 """
 import datetime as dt
 import json

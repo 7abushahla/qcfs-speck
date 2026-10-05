@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 from typing import Literal
 
-THESIS_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 ArchName = Literal["resnet18", "resnet20", "resnet34", "vgg16", "compact"]
 ModeName = Literal["if", "matched"]
@@ -47,13 +47,13 @@ def L_to_bits(L: int) -> int:
 
 
 def _ensure_qcfs_path() -> None:
-    p = str(THESIS_ROOT / "QCFS")
+    p = str(REPO_ROOT / "QCFS")
     if p not in sys.path:
         sys.path.insert(0, p)
 
 
 def _ensure_matched_path() -> None:
-    p = str(THESIS_ROOT / "MatchedLSQ")
+    p = str(REPO_ROOT / "MatchedLSQ")
     if p not in sys.path:
         sys.path.insert(0, p)
 

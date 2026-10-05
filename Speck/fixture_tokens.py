@@ -1,20 +1,19 @@
 """The compact QCFS fixture under arm-and-check tokens: S1 (offsets, placement), S3 (Specksim, layer by layer),
 S2 (native Specksim) and H3 (the Speck2f dev kit, scheme A with host-timed frames and a certificate).
 
-Plan: 00-Vault/02-Notes/general/2026-09-30 05 Timestep-Equivalent Execution on Speck, Feasibility and Plan.md, section 9.
-Proof: 2026-09-30 06 Arm-and-Check Tokens on Speck/main.pdf (notation of Bu et al.: m, v, s, x, theta; chip state u).
+Proof: docs/arm-and-check-tokens.pdf (notation of Bu et al.: m, v, s, x, theta; chip state u).
 
-Fixture: Speck-thesis/fixtures/compact_qcfs_seed_29.pth (untrained, L = 4, theta = 8, integer weights in +-2):
+Fixture: Speck/fixtures/compact_qcfs_seed_29.pth (untrained, L = 4, theta = 8, integer weights in +-2):
 conv0 3->2, 3x3, stride 4, pad 1 (32x32 -> 8x8); conv1 2->2, 3x3, stride 2, pad 1 (8x8 -> 4x4); fc 32->10 as a 4x4
 kernel over the (2, 4, 4) map. QCFS conversion: a spike carries its layer's threshold, so the conv1 and fc weights are
-the integers times 8 (Speck-thesis/s0_compact_path.py). Each layer then runs in reduced integer units, weights,
+the integers times 8 (Speck/s0_compact_path.py). Each layer then runs in reduced integer units, weights,
 threshold and initial value divided by their common factor (2 for layer 0, 4 for layers 1 and 2), which leaves every
 state transition identical and keeps the numbers small: layer 0 has w in +-1, theta 4, v(0) 2; layers 1 and 2 have
 w in +-4, theta 2, v(0) 1. Input: CIFAR-10 test images, pixel // 64 in 0..3, each pixel sending that many events per
-time-step (the unary burst of the SANA-FE route). T = 4 time-steps, ten images.
+time-step (a unary burst). T = 4 time-steps, ten images.
 
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/fixture_tokens.py [reference config specksim native chip]
-Results: Speck-thesis/results/fixture_*.json
+Run from the repository root:  Speck/.venv/bin/python Speck/fixture_tokens.py [reference config specksim native chip]
+Results: Speck/results/fixture_*.json
 """
 import argparse
 import datetime as dt
@@ -33,7 +32,7 @@ import torch.nn as nn  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CKPT = ROOT / "Speck-thesis" / "fixtures" / "compact_qcfs_seed_29.pth"
+CKPT = ROOT / "Speck" / "fixtures" / "compact_qcfs_seed_29.pth"
 REF_SHA = "986e10548716192b62c7022efe888d0588bf78093a1dfa9b744ab497f6697d57"
 CIFAR = ROOT / "data" / "cifar10" / "cifar-10-batches-py" / "test_batch"
 CIFAR_MD5 = "40351d587109b95175f43aff81a1287e"

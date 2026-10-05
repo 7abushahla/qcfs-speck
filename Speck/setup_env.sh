@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Build Speck-thesis/.venv: sinabs (fork, pinned commit), samna (closed binary, includes
+# Build Speck/.venv: sinabs (fork, pinned commit), samna (closed binary, includes
 # Specksim), NIR, and spikingjelly's NIR exporter (pinned commit).
-# Run from the repository root:  bash Speck-thesis/setup_env.sh
+# Run from the repository root:  bash Speck/setup_env.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 PYTHON_VERSION=3.11.15
-VENV=Speck-thesis/.venv
+VENV=Speck/.venv
 PY="$VENV/bin/python"
 SAMNA_VERSION=0.48.6
 # SynSense's package registry. The PyPI "samna" is a 15 KB stub that runs
 # `pip install` from this index at import time; installing from it directly skips that.
 SAMNA_INDEX=https://gitlab.com/api/v4/projects/27423070/packages/pypi/simple
 
-# The commits the thesis repository's submodules held at the copy point (docs/THESIS_COPY_POINT.txt).
+# Pinned commits.
 # sinabs: fork 7abushahla/sinabs at tag v3.1.3. spikingjelly: upstream, no fork exists.
 SINABS_GIT="git+https://github.com/7abushahla/sinabs@d84078e0af1bc40f716b61de199880bd8713bd2d"
 SPIKINGJELLY_GIT="git+https://github.com/fangwei123456/spikingjelly@b7fcbb065f918b5e30ea2192c91f72cafc5d6171"
@@ -40,7 +40,7 @@ else
     exit 1
 fi
 
-uv pip install --python "$PY" -r Speck-thesis/requirements.txt
+uv pip install --python "$PY" -r Speck/requirements.txt
 uv pip install --python "$PY" --no-deps "samna==$SAMNA_VERSION" --index-url "$SAMNA_INDEX"
 uv pip install --python "$PY" --no-deps "$SINABS_GIT"
 if [[ "$FULL_STACK" == 1 ]]; then
@@ -49,4 +49,4 @@ fi
 
 echo
 echo "Environment ready: $VENV (full stack: $FULL_STACK)"
-echo "Verify with: $PY Speck-thesis/verify_env.py"
+echo "Verify with: $PY Speck/verify_env.py"

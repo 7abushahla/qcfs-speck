@@ -23,9 +23,9 @@ import torch.nn as nn
 
 # ── Paths ───────────────────────────────────────────────────────────────────
 SCRIPT_DIR = Path(__file__).resolve().parent
-THESIS_ROOT = SCRIPT_DIR.parent
-sys.path.insert(0, str(THESIS_ROOT / "QCFS"))
-sys.path.insert(0, str(THESIS_ROOT / "common"))
+REPO_ROOT = SCRIPT_DIR.parent
+sys.path.insert(0, str(REPO_ROOT / "QCFS"))
+sys.path.insert(0, str(REPO_ROOT / "common"))
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from sweep_cifar10 import default_cifar10_root, get_sweep_cifar10_loaders
@@ -202,7 +202,7 @@ def main():
         "--data-root",
         type=str,
         default=None,
-        help="CIFAR-10 root directory (default: $CIFAR10_ROOT or Thesis/data/cifar10)",
+        help="CIFAR-10 root directory (default: $CIFAR10_ROOT or data/cifar10)",
     )
     parser.add_argument("--dev", type=str, default="0")
     parser.add_argument(

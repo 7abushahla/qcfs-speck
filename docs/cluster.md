@@ -1,6 +1,6 @@
 # Running on the SLURM cluster
 
-The same AWS SLURM cluster as [PCD-YOLO](https://github.com/7abushahla/PCD-YOLO) (private) and the thesis sweeps. Its storage and limits were surveyed for PCD-YOLO on 28 July 2026 (`scripts/verify_login.sh` and `scripts/verify_gpu.sh` there); the numbers below come from that survey.
+The training runs on an AWS SLURM cluster with NVIDIA A10G GPUs. The storage and limits below were measured on it on 28 July 2026.
 
 ## Layout
 
@@ -21,13 +21,13 @@ The same AWS SLURM cluster as [PCD-YOLO](https://github.com/7abushahla/PCD-YOLO)
 git clone git@github.com:7abushahla/qcfs-speck.git /shared/$USER/qcfs-speck
 cd /shared/$USER/qcfs-speck
 bash scripts/cluster/setup-env.sh       # conda env, cu128 torch 2.10.0, import check, unit tests
-bash scripts/cluster/stage-data.sh      # CIFAR-10 (reuses the thesis copy on /shared), md5 and split sizes checked
+bash scripts/cluster/stage-data.sh      # CIFAR-10 (or copies CIFAR10_SOURCE), md5 and split sizes checked
 sbatch scripts/cluster/verify_gpu.sh    # 15 minutes; then read logs/slurm/qs-verify-<jobid>.out
 ```
 
 `setup-env.sh` asserts that torch is a CUDA 12.8 build. Default PyPI wheels are CUDA 13 builds; they install cleanly and then abort on a compute node with "driver is too old". If `$HOME` has under 10 GB free it stops and tells you to point conda's `envs_dirs` and `pkgs_dirs` at `/shared`.
 
-The thesis env at `/shared/b00090279/shared/b00090279/myenv` also works (same torch 2.10.0); pass `--env /shared/b00090279/shared/b00090279/myenv` to `make_sweep.py` to use it.
+Any existing conda env with torch 2.10.0 (cu128) and `requirements-train.txt` also works; pass its name or absolute path to `make_sweep.py --env`.
 
 ## Sweeps
 
@@ -49,7 +49,7 @@ squeue -u $USER
 tail -f logs/slurm/<job-name>-<jobid>.out
 ```
 
-Defaults are those of every thesis result: 300 epochs, batch 300, SGD with learning rate 0.1 and weight decay 5e-4, cosine schedule, `--det` with zero DataLoader workers (which fixes the augmentation order). A VGG-16 run takes about four hours on an A10G.
+Defaults are those of the matched identity results: 300 epochs, batch 300, SGD with learning rate 0.1 and weight decay 5e-4, cosine schedule, `--det` with zero DataLoader workers (which fixes the augmentation order). A VGG-16 run takes about four hours on an A10G.
 
 Jobs are resumable at the arm level. `sweep_seeds.py` skips a seed whose result JSON exists, so resubmitting a job after a walltime kill or a crash reruns only the unfinished arms. A failing arm does not abort the arms after it; the job prints a summary and exits nonzero.
 

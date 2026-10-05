@@ -13,8 +13,8 @@ Per image: the whole image's events written in one list (steps at 40 ms interval
 no state readback between steps (the states are read once at the end and checked against the reference for the
 token condition). Busy time per image: last exit stamp minus first input release.
 
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/h5_cost.py [--repeats N] [--rate HZ]
-Results: Speck-thesis/results/h5_cost.json
+Run from the repository root:  Speck/.venv/bin/python Speck/h5_cost.py [--repeats N] [--rate HZ]
+Results: Speck/results/h5_cost.json
 """
 import argparse
 import datetime as dt

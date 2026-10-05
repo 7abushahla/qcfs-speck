@@ -159,9 +159,9 @@ Add `--asym-weights` to use asymmetric quantization with a zero-point z.
 
 For **controlled comparison** with **Matched-LSQ**, QCFS and Matched use the **same** sweep stack; only **`--arch`** selects the backbone (default `resnet18`; also `resnet20`, `resnet34`, `vgg16`).
 
-- **`sweep_seeds.py`** calls `Thesis/common/qcfs_equiv_models.build_qcfs_equiv_model(arch, "if", L, …)` — not a duplicate model definition.
-- Training uses **`init_weights_fixed`** from `Models/__init__.py` (lexicographic name order for Conv/Linear/BN, so same seed → identical weights as the Matched sweep — see thesis-level `README.md`).  Applies to **ResNet-20** (`resnet20`) the same as torchvision stems when module names align with the Matched build.
-- Data loaders come from **`Thesis/common/sweep_cifar10.py`** (same augmentation for every arch); Slurm scripts set `CIFAR10_ROOT` (default `Thesis/data/cifar10`) and use `SLURM_SUBMIT_DIR`.
-- SNN evaluation uses **`Thesis/common/qcfs_snn_pipeline.canonical_snn_from_if_model(..., arch=…)`** — one IF→SpikingJelly path for all supported arches; pass **`arch`** matching your run (including `resnet20`).
+- **`sweep_seeds.py`** calls `common/qcfs_equiv_models.build_qcfs_equiv_model(arch, "if", L, …)` — not a duplicate model definition.
+- Training uses **`init_weights_fixed`** from `Models/__init__.py` (lexicographic name order for Conv/Linear/BN, so same seed → identical weights as the Matched sweep — see the top-level `README.md`).  Applies to **ResNet-20** (`resnet20`) the same as torchvision stems when module names align with the Matched build.
+- Data loaders come from **`common/sweep_cifar10.py`** (same augmentation for every arch); Slurm scripts set `CIFAR10_ROOT` (default `data/cifar10`) and use `SLURM_SUBMIT_DIR`.
+- SNN evaluation uses **`common/qcfs_snn_pipeline.canonical_snn_from_if_model(..., arch=…)`** — one IF→SpikingJelly path for all supported arches; pass **`arch`** matching your run (including `resnet20`).
 
-Aggregate QCFS + Matched JSONs with `Thesis/scripts/aggregate_sweep.py`.  Sanity checks: `Thesis/scripts/verify_qcfs_matched_alignment.py` (ANN) and `Thesis/scripts/verify_qcfs_matched_snn_equiv.py` (SNN).
+Aggregate QCFS + Matched JSONs with `scripts/aggregate_sweep.py`.  Sanity checks: `scripts/verify_qcfs_matched_alignment.py` (ANN) and `scripts/verify_qcfs_matched_snn_equiv.py` (SNN).

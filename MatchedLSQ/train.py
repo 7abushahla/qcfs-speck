@@ -38,9 +38,9 @@ import torchvision.transforms as transforms
 from torch.utils.data import DataLoader
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
-THESIS_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(THESIS_ROOT / "QCFS"))
-sys.path.insert(0, str(THESIS_ROOT / "common"))
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "QCFS"))
+sys.path.insert(0, str(REPO_ROOT / "common"))
 
 from sweep_cifar10 import default_cifar10_root
 
@@ -96,7 +96,7 @@ def get_logger(log_path: str) -> logging.Logger:
 
 # ── Model ──────────────────────────────────────────────────────────────────────
 # Implementation lives in matched_resnet_builder.py (torchvision resnet18 + QAT).
-# Thesis/common/qcfs_equiv_resnet18.build_resnet18_cifar(mode="matched", L=…) uses the same.
+# common/qcfs_equiv_resnet18.build_resnet18_cifar(mode="matched", L=…) uses the same.
 
 
 def build_matched_model(num_bits: int, num_classes: int = 10,
@@ -115,7 +115,7 @@ def matched_to_snn(model: nn.Module) -> nn.Module:
     """
     Legacy: convert Matched (QCFSActQ) to SNN in place on the Matched graph.
 
-    **Sweeps and equivalence checks** use ``Thesis/common/qcfs_snn_pipeline.py`` instead:
+    **Sweeps and equivalence checks** use ``common/qcfs_snn_pipeline.py`` instead:
     stage weights into ``QCFSResNet`` then ``replace_IF_with_spikingjelly`` so QCFS
     and Matched share one conversion and ``eval_snn_sj`` path.
 

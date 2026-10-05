@@ -20,7 +20,7 @@ Matched jobs need no weight handoff.  Each ``nn.ReLU`` is replaced by a bare
 only duplicates quantizers, not conv/BN.  Determinism follows the same sweep flags
 as other arches (``seed_all``, optional ``--det``, DataLoader generator).
 
-Extracted from train.py so ``Thesis/common/qcfs_equiv_resnet18.py`` can build the same
+Extracted from train.py so ``common/qcfs_equiv_resnet18.py`` can build the same
 architecture without circular imports.
 """
 
@@ -36,9 +36,9 @@ import torch.nn as nn
 from torchvision.models.resnet import resnet18 as tv_resnet18
 from torchvision.models.resnet import resnet34 as tv_resnet34
 
-_THESIS = Path(__file__).resolve().parent.parent
-if str(_THESIS / "QCFS") not in sys.path:
-    sys.path.insert(0, str(_THESIS / "QCFS"))
+_REPO = Path(__file__).resolve().parent.parent
+if str(_REPO / "QCFS") not in sys.path:
+    sys.path.insert(0, str(_REPO / "QCFS"))
 
 from qcfs_act_q import QCFSActQ
 
@@ -298,7 +298,7 @@ def build_matched_resnet18(num_bits: int, num_classes: int = 10,
     then ReLU→QCFSActQ and per-call-site quant split.
 
     use_round: ablation flag — passes through to QCFSActQ (see qcfs_act_q.py).
-    Used by Thesis/common/qcfs_equiv_resnet18.build_resnet18_cifar(mode=\"matched\").
+    Used by common/qcfs_equiv_resnet18.build_resnet18_cifar(mode=\"matched\").
     """
     model = tv_resnet18(weights=None)
     model.conv1   = nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1, bias=False)

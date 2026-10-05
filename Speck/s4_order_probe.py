@@ -10,8 +10,8 @@ weights +1, every neuron at 9, so each update fires. One input event at (2, 2) t
 = 36 neurons; the monitored spikes come back with exit timestamps, in the order the chip emitted them. Then two
 events in one write, to see whether their sweeps interleave. Specksim gets the same events.
 
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/s4_order_probe.py
-Results: Speck-thesis/results/s4_order_probe.json
+Run from the repository root:  Speck/.venv/bin/python Speck/s4_order_probe.py
+Results: Speck/results/s4_order_probe.json
 """
 import datetime as dt
 import json

@@ -6,8 +6,8 @@ written at timestamp 0 in one list; N from 1,000 to 50,000. Monitored spikes are
 throughput is the spread of exit timestamps over N. A final duplicate of the last event releases the pipeline tail
 (its own two updates stay pending, so the expected count is exactly 2N). Congestion balancer stays off (default).
 
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/h1e_bandwidth.py
-Results: Speck-thesis/results/h1e_bandwidth.json
+Run from the repository root:  Speck/.venv/bin/python Speck/h1e_bandwidth.py
+Results: Speck/results/h1e_bandwidth.json
 """
 import datetime as dt
 import json

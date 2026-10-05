@@ -1,7 +1,6 @@
 """H1: short checks of the Speck2f neuron rule on the physical dev kit, one small layer at a time.
 
-Plan: 00-Vault/02-Notes/general/2026-09-30 05 Timestep-Equivalent Execution on Speck, Feasibility and Plan.md, section 9.
-Proof and the properties P1 to P4: 2026-09-30 06 Arm-and-Check Tokens on Speck/main.pdf.
+Proof and the properties P1 to P4: docs/arm-and-check-tokens.pdf.
 
 Every check configures core 0 with one 1x1 convolution: two input channels (channel 0 carries the test weight,
 channel 1 has weight 0 and carries the push event), one feature, a 2x2 map. The neuron under test is (0, 0);
@@ -11,9 +10,9 @@ Hardware fact this script is built around (2026-10-01, diag 11 to 13): a core pr
 only when the next input event reaches the same core. A write therefore ends with a push event to the same
 core, and the state is read back with ReadNeuronValue, polled until the response for that address arrives.
 
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/h1_checks.py [hold p1 a b c d all]
+Run from the repository root:  Speck/.venv/bin/python Speck/h1_checks.py [hold p1 a b c d all]
 Each input event is followed by a duplicate, because a neuron processes an event only when its next one arrives.
-Results are appended to Speck-thesis/results/h1_checks.jsonl.
+Results are appended to Speck/results/h1_checks.jsonl.
 
 Two refinements from H2 (h2_tokens_on_chip.py, 2026-10-01): the hold is the tail of the core's update pipeline (the last
 one or two neuron updates), which on this 1x1 layer is the whole event; and sinabs's calculate_neuron_address does not

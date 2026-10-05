@@ -11,7 +11,7 @@ Output has two sections:
   2. QCFS Adapted   — L candidates {3,15} and {3,7,15} (bit-aligned QCFS values)
 
 Usage:
-    cd /shared/b00090279/Thesis-Folder/Thesis/QCFS
+    cd QCFS
 
     python pascal_al_metric.py \\
         --checkpoint cifar10-checkpoints/resnet18_L[15].pth \\

@@ -2,7 +2,7 @@
 # 4.9 KB untrained fixture that the Speck token tests are defined on.
 *.pth
 *.pt
-!Speck-thesis/fixtures/*.pth
+!Speck/fixtures/*.pth
 
 # Data: fetched by scripts/cluster/stage-data.sh; the fixed subset index files ARE committed
 data/cifar10/
@@ -10,7 +10,7 @@ data/cifar10/
 # Environments
 .venv/
 .venv-*/
-Speck-thesis/.venv/
+Speck/.venv/
 
 # SLURM logs (the generated launchers write to logs/slurm/)
 logs/slurm/*.out
@@ -21,7 +21,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Run folders the thesis code may create
+# Run folders the training code may create
 *-checkpoints/
 
 .DS_Store

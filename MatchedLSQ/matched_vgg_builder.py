@@ -11,7 +11,7 @@ Mirrors :mod:`matched_resnet_builder` in layout and conventions:
     and ``T`` / ``merge`` / ``expand`` for SNN (parallel role to ``QCFSResNet`` in
     ``QCFS/Models``, kept here because this stack is torchvision-based, not ``Models.VGG``).
 
-``Thesis/common/qcfs_equiv_vgg16.build_vgg16_cifar`` delegates here the same way
+``common/qcfs_equiv_vgg16.build_vgg16_cifar`` delegates here the same way
 ``qcfs_equiv_resnet18`` → ``matched_resnet_builder``.
 """
 
@@ -23,9 +23,9 @@ from pathlib import Path
 import torch.nn as nn
 from torchvision.models import vgg16_bn as tv_vgg16_bn
 
-_THESIS = Path(__file__).resolve().parent.parent
-if str(_THESIS / "QCFS") not in sys.path:
-    sys.path.insert(0, str(_THESIS / "QCFS"))
+_REPO = Path(__file__).resolve().parent.parent
+if str(_REPO / "QCFS") not in sys.path:
+    sys.path.insert(0, str(_REPO / "QCFS"))
 
 from matched_resnet_builder import (  # noqa: E402
     _replace_relu_with_matched_lsq,
@@ -124,7 +124,7 @@ def build_matched_vgg16(
     torchvision ``vgg16_bn`` + ReLU→QCFSActQ + per-call-site quant split.
 
     use_round: ablation flag — passes through to QCFSActQ (see qcfs_act_q.py).
-    Used by ``Thesis/common/qcfs_equiv_vgg16.build_vgg16_cifar(mode=\"matched\", …)``.
+    Used by ``common/qcfs_equiv_vgg16.build_vgg16_cifar(mode=\"matched\", …)``.
     """
     model = _build_torchvision_vgg16_bn_cifar(num_classes, dropout=0.0)
     _replace_relu_with_matched_lsq(model, num_bits, init_thresh=init_thresh,

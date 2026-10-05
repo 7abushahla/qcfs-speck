@@ -1,6 +1,6 @@
 # H1 on the Speck2f dev kit, 2026-10-01
 
-Board SYNS91105080F6, firmware FX3 0.12.2.0 and FPGA 1.1.0.0, samna 0.48.6, sinabs 3.1.3, Intel macOS host over USB. Script `Speck-thesis/h1_checks.py`; every run appended to `h1_checks.jsonl` (earlier rows carry verdicts that the hold invalidated, see below). Each check configures core 0 with one 1×1 convolution into a 2×2 map of IAF neurons and reads states back with `ReadNeuronValue`.
+Board SYNS91105080F6, firmware FX3 0.12.2.0 and FPGA 1.1.0.0, samna 0.48.6, sinabs 3.1.3, Intel macOS host over USB. Script `Speck/h1_checks.py`; every run appended to `h1_checks.jsonl` (earlier rows carry verdicts that the hold invalidated, see below). Each check configures core 0 with one 1×1 convolution into a 2×2 map of IAF neurons and reads states back with `ReadNeuronValue`.
 
 | Check | Result | Consequence |
 |---|---|---|

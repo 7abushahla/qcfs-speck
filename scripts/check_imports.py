@@ -3,8 +3,7 @@
 
     python scripts/check_imports.py
 
-Run by setup-env.sh on the login node and by verify_gpu.sh on a compute node; it is the
-first check after copying the code from the thesis repository (implementation plan, Task -1.1).
+Run by setup-env.sh on the login node and by verify_gpu.sh on a compute node.
 """
 import importlib
 import sys

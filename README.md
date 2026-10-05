@@ -6,7 +6,7 @@ _Hamza A. Abushahla, Dr. Mohamed I. AlHajri, and Dr. Yahya Zweiri_
 
 This repository contains the code, launchers and measured results for the paper "Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution", in preparation for the Neuro-Inspired Computational Elements Conference (NICE 2027).
 
-> **Status.** In preparation. The repository was bootstrapped on 5 October 2026 from the thesis code at the commit in [`docs/THESIS_COPY_POINT.txt`](docs/THESIS_COPY_POINT.txt). Only the matched identity results (Table I) are measured so far; every other result is produced by the implementation milestones as they run.
+> **Status.** In preparation. Only the matched identity results (Table I) are measured so far; every other result is produced by the implementation milestones as they run.
 
 ## 📌 Overview
 
@@ -26,7 +26,7 @@ qcfs-speck/
 ├── QCFS/            QCFS training (IF activation, models, sweep runner sweep_seeds.py)
 ├── MatchedLSQ/      the independent QAT module QCFSActQ and its matched builders
 ├── common/          shared factory, canonical ANN-to-SNN pipeline, CIFAR-10 loaders
-├── Speck-thesis/    Speck deployment: sinabs, samna and Specksim env, arm-and-check fixture, cost runs
+├── Speck/    Speck deployment: sinabs, samna and Specksim env, arm-and-check fixture, cost runs
 ├── scripts/
 │   ├── make_sweep.py        generates SLURM launchers for a training grid
 │   ├── check_imports.py     environment check
@@ -37,7 +37,7 @@ qcfs-speck/
 ├── results/         aggregated results; rung1/ holds the measured identity tables
 ├── tests/           unit tests (python -m pytest tests/ -q)
 ├── data/            CIFAR-10 (gitignored) and the fixed subset index files
-├── docs/            cluster guide, arm-and-check proof, thesis copy point
+├── docs/            cluster guide, arm-and-check token proof
 ├── environment.yml          training env, conda route
 └── requirements-train.txt   training env, pip route
 ```
@@ -64,12 +64,12 @@ On the cluster use `bash scripts/cluster/setup-env.sh` instead, which builds the
 ### Deployment (Speck, Linux primary, macOS for Specksim only)
 
 ```bash
-bash Speck-thesis/setup_env.sh                       # Speck-thesis/.venv, Python 3.11, uv
-Speck-thesis/.venv/bin/python Speck-thesis/verify_env.py
-Speck-thesis/.venv/bin/python Speck-thesis/fixture_tokens.py reference   # token offsets 54, 34, 98
+bash Speck/setup_env.sh                       # Speck/.venv, Python 3.11, uv
+Speck/.venv/bin/python Speck/verify_env.py
+Speck/.venv/bin/python Speck/fixture_tokens.py reference   # token offsets 54, 34, 98
 ```
 
-sinabs 3.1.3 and spikingjelly are installed from git at pinned commits; samna 0.48.6 (with Specksim) comes from SynSense's registry. [`Speck-thesis/README.md`](Speck-thesis/README.md) covers the toolchain and its pitfalls.
+sinabs 3.1.3 and spikingjelly are installed from git at pinned commits; samna 0.48.6 (with Specksim) comes from SynSense's registry. [`Speck/README.md`](Speck/README.md) covers the toolchain and its pitfalls.
 
 ---
 
@@ -86,20 +86,15 @@ bash sweeps/vgg16-paired/submit_all.sh      # one GPU per arm
 python scripts/aggregate_sweep.py --arch vgg16
 ```
 
-Every launcher is generated from one template, so the arms of a sweep cannot drift apart in a flag. Jobs skip finished arms on resubmission. The defaults are those of every thesis result: 300 epochs, batch 300, SGD at 0.1 with cosine decay, weight decay 5e-4, deterministic mode.
+Every launcher is generated from one template, so the arms of a sweep cannot drift apart in a flag. Jobs skip finished arms on resubmission. The defaults are those of the matched identity results: 300 epochs, batch 300, SGD at 0.1 with cosine decay, weight decay 5e-4, deterministic mode.
 
 ---
 
 ## 3) Deployment on Speck
 
-Specksim and dev-kit runners for the two chip-shaped networks are added in Milestones M3 to M7 of the implementation plan. The fixture runs in [`Speck-thesis/`](Speck-thesis/) are the arm-and-check prototype they generalize.
+Specksim and dev-kit runners for the two chip-shaped networks are added in Milestones M3 to M7 of the implementation plan. The fixture runs in [`Speck/`](Speck/) are the arm-and-check prototype they generalize.
 
 ---
-
-## Related Repositories
-
-- [Spectrum-Sensing-QAT](https://github.com/7abushahla/Spectrum-Sensing-QAT): QAT for spectrum sensing on the Sony Spresense (IEEE Communications Letters, 2025).
-- [PCD-YOLO](https://github.com/7abushahla/PCD-YOLO) (private): the cluster tooling this repository's launchers follow.
 
 ## Citation & Reaching out
 

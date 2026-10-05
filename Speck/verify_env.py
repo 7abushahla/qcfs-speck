@@ -1,6 +1,6 @@
-"""Check that Speck-thesis/.venv holds a working Speck toolchain.
+"""Check that Speck/.venv holds a working Speck toolchain.
 
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/verify_env.py
+Run from the repository root:  Speck/.venv/bin/python Speck/verify_env.py
 
 Checks, each printed PASS / FAIL / SKIP:
   1. samna is the real binary (not the PyPI stub) and exposes Specksim.

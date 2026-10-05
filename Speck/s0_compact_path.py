@@ -1,7 +1,7 @@
 """Speck S0: the compact QCFS checkpoint through sinabs, samna and Specksim, stopping at
 the device hand-off. Each stage is checked against the one before it.
 
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/s0_compact_path.py
+Run from the repository root:  Speck/.venv/bin/python Speck/s0_compact_path.py
 Spec: docs/superpowers/specs/2026-09-30-speck-s0-compact-path-design.md
 """
 
@@ -17,19 +17,13 @@ import torch.nn as nn
 warnings.filterwarnings("ignore")
 
 ROOT = Path(__file__).resolve().parents[1]
-CKPT = ROOT / "Speck-thesis" / "fixtures" / "compact_qcfs_seed_29.pth"
-# Recorded in SANA-FE-thesis/results/compact-qcfs-cifar10-route.json; reproduced under torch 2.7.1.
+CKPT = ROOT / "Speck" / "fixtures" / "compact_qcfs_seed_29.pth"
+# SHA-256 of the fixture's state dict, reproduced under torch 2.7.1.
 REF_SHA = "986e10548716192b62c7022efe888d0588bf78093a1dfa9b744ab497f6697d57"
-# The generator imports QCFS/Models, which needs torchvision, matplotlib and cv2; the
-# Speck env has none of them, so the checkpoint is made once in a throwaway env.
-GEN_CMD = """  TV=$(mktemp -d)/tv && uv venv --python 3.11.15 $TV
-  uv pip install --python $TV/bin/python torch==2.7.1 torchvision==0.22.1 "numpy<2" matplotlib opencv-python-headless \\
-      --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
-  $TV/bin/python SANA-FE-thesis/compact_qcfs_checkpoint.py"""
 INPUT_SHAPE = (3, 32, 32)
 FLOOR = -32768  # Speck's threshold_low floor stands in for an unbounded membrane
 T = 16  # at T = 4 the sinabs output can be all zero, which would make stage 2 vacuous
-L = 4  # QCFS quantization levels of this checkpoint (SANA-FE-thesis/results/compact-qcfs-cifar10-route.json)
+L = 4  # QCFS quantization levels of this checkpoint
 DEVICE = "speck2fdevkit:0"
 
 RESULTS = []
@@ -41,7 +35,7 @@ def report(name, status, detail=""):
 
 
 def state_hash(sd):
-    # Same rule as SANA-FE-thesis/compact_qcfs_checkpoint.py:state_hash, on the state dict.
+    # SHA-256 over the state dict, tensors in name order.
     digest = hashlib.sha256()
     for name, tensor in sorted(sd.items()):
         digest.update(name.encode())
@@ -470,7 +464,7 @@ STAGES = [stage_sinabs, stage_config, stage_specksim, stage_rate_coding, stage_d
 
 def main():
     if not CKPT.exists():
-        report("checkpoint", "FAIL", f"{CKPT.relative_to(ROOT)} missing; generate it from the repo root with\n{GEN_CMD}")
+        report("checkpoint", "FAIL", f"{CKPT.relative_to(ROOT)} missing; restore it with  git checkout -- {CKPT.relative_to(ROOT)}")
         sys.exit(1)
     try:
         sd = load_checkpoint(CKPT)

@@ -17,7 +17,7 @@ Matched builder preserves the same Conv/BN/Linear names as the IF model (ResNet-
 absolute difference of **parameter gradients** shared by name (sanity for
 autograd parity, not only forward).
 
-Usage (from ``Thesis/``)::
+Usage (from the repository root)::
 
     python verify_qcfs_matched_alignment.py --L 3 --seed 42
     python verify_qcfs_matched_alignment.py --arch resnet20 --L 3 --seed 42
@@ -33,10 +33,10 @@ from pathlib import Path
 
 import torch
 
-THESIS_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(THESIS_ROOT / "QCFS"))
-sys.path.insert(0, str(THESIS_ROOT / "MatchedLSQ"))
-sys.path.insert(0, str(THESIS_ROOT / "common"))
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "QCFS"))
+sys.path.insert(0, str(REPO_ROOT / "MatchedLSQ"))
+sys.path.insert(0, str(REPO_ROOT / "common"))
 
 from Models import init_weights_fixed
 from qcfs_equiv_models import SUPPORTED_ARCHS, build_qcfs_equiv_model

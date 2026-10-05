@@ -1,6 +1,6 @@
 # H4, dynamic bias polarity on the Speck2f dev kit, 2026-10-01
 
-Question (proof document, Remark "Two delivery regimes"): in the large-offset regime both the check (+B) and, when the carry is large, the re-arm (−B) go through the 16-bit per-feature bias and one slow-clock pulse each. Can the bias change sign between the two pulses without disturbing the neuron states? Script `Speck-thesis/h4_bias_polarity.py`, layer as in H1 (one 1×1 convolution into a 2×2 map, θ = 10, leak enabled, B = 20), results in `h4_bias_polarity.jsonl`. Board SYNS91105080F6, samna 0.48.6.
+Question (proof document, Remark "Two delivery regimes"): in the large-offset regime both the check (+B) and, when the carry is large, the re-arm (−B) go through the 16-bit per-feature bias and one slow-clock pulse each. Can the bias change sign between the two pulses without disturbing the neuron states? Script `Speck/h4_bias_polarity.py`, layer as in H1 (one 1×1 convolution into a 2×2 map, θ = 10, leak enabled, B = 20), results in `h4_bias_polarity.jsonl`. Board SYNS91105080F6, samna 0.48.6.
 
 | Mechanism | Sequence | Observed | Verdict |
 |---|---|---|---|

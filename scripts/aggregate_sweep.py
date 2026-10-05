@@ -12,7 +12,7 @@ Usage:
   python aggregate_sweep.py --L=3 --method=QCFS  # only QCFS L=3
   python aggregate_sweep.py --arch=vgg16       # only vgg16 (legacy JSON default: resnet18)
 
-By default also writes the same report to Thesis/results/aggregate_sweep_*.txt
+By default also writes the same report to results/aggregate_sweep_*.txt
 (see --output / --no-save).
 """
 
@@ -28,11 +28,11 @@ from pathlib import Path
 
 import numpy as np
 
-THESIS_ROOT = Path(__file__).resolve().parent.parent
-RESULTS_DIR = THESIS_ROOT / "results"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+RESULTS_DIR = REPO_ROOT / "results"
 
-if str(THESIS_ROOT / "common") not in sys.path:
-    sys.path.insert(0, str(THESIS_ROOT / "common"))
+if str(REPO_ROOT / "common") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "common"))
 
 # Lazy default arch for legacy JSON without "arch" field
 def _default_arch():
@@ -43,8 +43,8 @@ def _default_arch():
 def sweep_results_dirs(results_tag: str | None) -> list[tuple[str, Path]]:
     """QCFS and MatchedLSQ result directories; optional subfolder ``tag`` under sweep-results."""
     base_pairs = [
-        ("QCFS",       THESIS_ROOT / "QCFS" / "sweep-results"),
-        ("MatchedLSQ", THESIS_ROOT / "MatchedLSQ" / "sweep-results"),
+        ("QCFS",       REPO_ROOT / "QCFS" / "sweep-results"),
+        ("MatchedLSQ", REPO_ROOT / "MatchedLSQ" / "sweep-results"),
     ]
     if not results_tag:
         return base_pairs
@@ -332,7 +332,7 @@ def main():
         type=str,
         default=None,
         metavar="PATH",
-        help="Save report to this path (default: Thesis/results/aggregate_sweep_*.txt)",
+        help="Save report to this path (default: results/aggregate_sweep_*.txt)",
     )
     parser.add_argument(
         "--no-save",

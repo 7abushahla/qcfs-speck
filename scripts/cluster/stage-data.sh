@@ -22,11 +22,11 @@ conda activate "$ENV_NAME"
 
 mkdir -p "$DATA"
 
-# The thesis repository on /shared already holds the CIFAR-10 copy every thesis result was trained on.
-# Reuse it when present: the upstream host moved to cave.cs.toronto.edu (HTTP 301) in 2026 and is slow,
+# Set CIFAR10_SOURCE to an existing extracted CIFAR-10 folder on /shared to copy it instead of
+# downloading: the upstream host moved to cave.cs.toronto.edu (HTTP 301) in 2026 and is slow,
 # and an interrupted download once left a truncated archive behind.
-CIFAR10_SOURCE="${CIFAR10_SOURCE:-/shared/b00090279/Thesis-Folder/Thesis/data/cifar10}"
-if [[ ! -f "$DATA/cifar-10-batches-py/data_batch_5" && -f "$CIFAR10_SOURCE/cifar-10-batches-py/data_batch_5" ]]; then
+CIFAR10_SOURCE="${CIFAR10_SOURCE:-}"
+if [[ -n "$CIFAR10_SOURCE" && ! -f "$DATA/cifar-10-batches-py/data_batch_5" && -f "$CIFAR10_SOURCE/cifar-10-batches-py/data_batch_5" ]]; then
     echo "[stage-data] copying $CIFAR10_SOURCE/cifar-10-batches-py"
     rsync -a "$CIFAR10_SOURCE/cifar-10-batches-py" "$DATA/"
 fi

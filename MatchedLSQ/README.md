@@ -108,7 +108,7 @@ x = x · α                                ← dequantize / rescale back
 ```
 
 These happen to be **op-for-op identical** to QCFS IF's ANN forward — which is
-the thesis point: QCFS's "IF neuron" during training is doing standard fake-quant.
+the central point: QCFS's "IF neuron" during training is doing standard fake-quant.
 
 `nn.ReLU` is replaced (not kept) by `QCFSActQ` via `_replace_relu_with_matched_lsq`
 in `matched_resnet_builder.py`. The `clamp(x/α, 0, 1)` handles negative inputs
@@ -170,7 +170,7 @@ Matched-LSQ removes the scaling, restoring the same effective gradient as QCFS.
 
 ### Shared factory (sweeps)
 
-Seed sweeps for **QCFS** and **Matched-LSQ** both call `Thesis/common/qcfs_equiv_models.build_qcfs_equiv_model(arch, mode, L, …)`:
+Seed sweeps for **QCFS** and **Matched-LSQ** both call `common/qcfs_equiv_models.build_qcfs_equiv_model(arch, mode, L, …)`:
 
 - `arch="resnet18"` (default): `mode="if"` → `QCFSResNet`; `mode="matched"` → `matched_resnet_builder.build_matched_resnet18`
 - `arch="resnet20"`: `mode="if"` → `Models.ResNet.resnet20` (CIFAR `[3,3,3]`); `mode="matched"` → `build_matched_resnet20` (same topology, ReLU→`QCFSActQ`)
@@ -181,7 +181,7 @@ So the **same entry point** chooses backbone + activation path; ResNet18/34 use 
 
 ### Data and jobs
 
-- **CIFAR-10 root**: `$CIFAR10_ROOT`, default `Thesis/data/cifar10` (see `Thesis/common/sweep_cifar10.py`).  Batch scripts set `CIFAR10_ROOT` and use `SLURM_SUBMIT_DIR` so Slurm does not run from `/var/spool/...`.
+- **CIFAR-10 root**: `$CIFAR10_ROOT`, default `data/cifar10` (see `common/sweep_cifar10.py`).  Batch scripts set `CIFAR10_ROOT` and use `SLURM_SUBMIT_DIR` so Slurm does not run from `/var/spool/...`.
 - **Parallel Slurm jobs** on different GPUs do **not** need to copy weights between QCFS and Matched: see **init** below.
 
 ### Weights and init
@@ -195,7 +195,7 @@ So the **same entry point** chooses backbone + activation path; ResNet18/34 use 
 
 ### Forward check
 
-Run from `Thesis/`:
+Run from the repository root:
 
 ```bash
 python scripts/verify_qcfs_matched_alignment.py --L 3 --seed 42
@@ -211,7 +211,7 @@ At each activation site, **IF** and **`QCFSActQ`** are **op-for-op identical** i
 
 ```python
 model = resnet18(weights=None)
-_replace_relu_with_matched_lsq(model, num_bits=4)  # works (default thesis backbone)
+_replace_relu_with_matched_lsq(model, num_bits=4)  # works (default backbone)
 
 model = resnet34(weights=None)
 _replace_relu_with_matched_lsq(model, num_bits=4)  # works
@@ -298,7 +298,7 @@ may diverge by a small ε in final accuracy.
 The **only** source of divergence is cuDNN kernel non-determinism in backward
 (~1e-7 per step), which is **smaller** than natural seed-to-seed variance.
 
-**Use for:** the main thesis experiment.  Over N seeds (e.g. 10), report
+**Use for:** the main equivalence experiment.  Over N seeds (e.g. 10), report
 `mean ± std` for both methods.  If QCFS and Matched-LSQ were doing anything
 fundamentally different, the means would diverge; statistical agreement across
 10 seeds proves the training dynamics are equivalent *in distribution* — a
@@ -307,7 +307,7 @@ which could be dismissed as "lucky with one seed."
 
 ### Why both levels of evidence matter
 
-For a thesis or publication whose central claim is **"QCFS training is mathematically
+For a publication whose central claim is **"QCFS training is mathematically
 equivalent to this QAT procedure"**, both tables are needed — they prove different
 things:
 
@@ -398,7 +398,7 @@ python train.py --num-bits 8 --dev 0 --det
 ## SNN conversion
 
 Both QCFS and Matched-LSQ sweeps use **one canonical SNN pipeline** defined in
-`Thesis/common/qcfs_snn_pipeline.py`.  Matched weights are first staged into a `QCFSResNet`
+`common/qcfs_snn_pipeline.py`.  Matched weights are first staged into a `QCFSResNet`
 (IF) shell, then the same `replace_IF_with_spikingjelly` + `eval_snn_sj` path that
 QCFS uses is applied:
 
@@ -521,7 +521,7 @@ even this negligible difference affects learned accuracy.
 
 ## Multi-architecture equivalence (ResNet18 + ResNet-20 + ResNet34 + VGG16)
 
-The stack uses **`build_qcfs_equiv_model(arch, mode, L, …)`** in `Thesis/common/qcfs_equiv_models.py`:
+The stack uses **`build_qcfs_equiv_model(arch, mode, L, …)`** in `common/qcfs_equiv_models.py`:
 
 - **ResNet18** — `QCFSResNet` vs `build_matched_resnet18` (legacy JSON filenames omit `arch`).
 - **ResNet-20** — `Models.ResNet.resnet20` vs `build_matched_resnet20` (CIFAR `[3,3,3]`; not in torchvision); stems `*_resnet20_*`.
@@ -532,7 +532,7 @@ Sweeps take **`--arch resnet18|resnet20|resnet34|vgg16`**; result JSON/checkpoin
 
 **Same sweep recipe for every backbone:** Aside from choosing the model class, **`--arch` does not change** data path (`$CIFAR10_ROOT` / `--data-root`), CIFAR-10 augmentation (`sweep_cifar10.py`), `seed_all`, `init_weights_fixed`, or training hyperparameters in the sweep scripts.  **ResNet-20** is included: same story as ResNet-18 for parallel jobs and fair QCFS vs Matched comparison.
 
-**SNN evaluation (all arches, one path):** There is **no** backbone-specific SNN script.  `Thesis/common/qcfs_snn_pipeline.py` rebuilds the trained topology via **`build_qcfs_equiv_model(arch, "if", …)`**, then **`replace_IF_with_spikingjelly`** (every `IF` → `ScaledNeuronSJ`).  Matched checkpoints are **staged** into that IF shell first (`align_matched_checkpoint_into_if`).  Pass the **same `arch`** you used when training (`resnet20` included — `ResNet4Cifar` nests `IF` modules the same way for replacement).
+**SNN evaluation (all arches, one path):** There is **no** backbone-specific SNN script.  `common/qcfs_snn_pipeline.py` rebuilds the trained topology via **`build_qcfs_equiv_model(arch, "if", …)`**, then **`replace_IF_with_spikingjelly`** (every `IF` → `ScaledNeuronSJ`).  Matched checkpoints are **staged** into that IF shell first (`align_matched_checkpoint_into_if`).  Pass the **same `arch`** you used when training (`resnet20` included — `ResNet4Cifar` nests `IF` modules the same way for replacement).
 
 ---
 

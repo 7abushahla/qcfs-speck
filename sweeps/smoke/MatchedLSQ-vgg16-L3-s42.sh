@@ -39,7 +39,7 @@ ENV_PY="$CONDA_PREFIX/bin/python"
 export CIFAR10_ROOT="$REPO_ROOT/data/cifar10"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 export PYTHONUNBUFFERED=1
-# TMPDIR defaults to the node's root EBS volume, measured at 11.7 MB/s (PCD-YOLO docs/cluster.md).
+# TMPDIR defaults to the node's root EBS volume, measured at 11.7 MB/s (docs/cluster.md).
 export TMPDIR="/scratch/$USER/tmp"
 mkdir -p "$TMPDIR"
 

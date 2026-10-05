@@ -8,8 +8,8 @@ WriteBiasValue (a per-layer, per-feature write event) and apply_configuration (t
 For each: write states into the neurons, change the bias, read the states back (preserved?), pulse, read again.
 
 Layer as in h1_checks.py: one 1x1 convolution into a 2x2 map of one feature on core 0, theta = 10, leak enabled.
-Run from the repository root:  Speck-thesis/.venv/bin/python Speck-thesis/h4_bias_polarity.py
-Results are appended to Speck-thesis/results/h4_bias_polarity.jsonl.
+Run from the repository root:  Speck/.venv/bin/python Speck/h4_bias_polarity.py
+Results are appended to Speck/results/h4_bias_polarity.jsonl.
 """
 import datetime as dt
 import json

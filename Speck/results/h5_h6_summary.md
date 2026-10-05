@@ -1,6 +1,6 @@
 # H5 cost, H6 mixed horizons, and the host-gap sweep on the Speck2f dev kit (2026-10-01)
 
-Scripts `Speck-thesis/h5_cost.py`, `fixture_tokens.py mixed|chipmixed` (horizons from `HORIZONS=a,b,c`), `fixture_tokens.py chip` with `CHIP_GAP` and `CHIP_IMAGES`, figure `plot_cost.py`. Raw results `h5_cost.json`, `fixture_s6_mixed_specksim_*.json`, `fixture_h6_mixed_chip_*.json`, `fixture_h3_chip_gap*_n3.json`. Board SYNS91105080F6, samna 0.48.6. Fixture and inputs as in `fixture_summary.md` (compact network, ten CIFAR-10 images, T = 4, about 4,350 data events per step).
+Scripts `Speck/h5_cost.py`, `fixture_tokens.py mixed|chipmixed` (horizons from `HORIZONS=a,b,c`), `fixture_tokens.py chip` with `CHIP_GAP` and `CHIP_IMAGES`, figure `plot_cost.py`. Raw results `h5_cost.json`, `fixture_s6_mixed_specksim_*.json`, `fixture_h6_mixed_chip_*.json`, `fixture_h3_chip_gap*_n3.json`. Board SYNS91105080F6, samna 0.48.6. Fixture and inputs as in `fixture_summary.md` (compact network, ten CIFAR-10 images, T = 4, about 4,350 data events per step).
 
 ## S6 and H6, per-layer horizons (Corollary 3)
 
