@@ -1,0 +1,58 @@
+{
+ "images": [
+  {
+   "image": 0,
+   "exact": false
+  },
+  {
+   "image": 1,
+   "exact": false
+  },
+  {
+   "image": 2,
+   "exact": false
+  },
+  {
+   "image": 3,
+   "exact": false
+  },
+  {
+   "image": 4,
+   "exact": false
+  },
+  {
+   "image": 5,
+   "exact": false
+  },
+  {
+   "image": 6,
+   "exact": false
+  },
+  {
+   "image": 7,
+   "exact": false
+  },
+  {
+   "image": 8,
+   "exact": false
+  },
+  {
+   "image": 9,
+   "exact": false
+  }
+ ],
+ "B_trace": [
+  54,
+  34,
+  98
+ ],
+ "cores": [
+  0,
+  1,
+  2
+ ],
+ "tokens_per_step": 74,
+ "exact": false,
+ "time": "2026-10-01T16:06:02",
+ "board": "SYNS91105080F6"
+}

@@ -1,0 +1,20 @@
+{
+  "method": "MatchedLSQ",
+  "arch": "resnet18",
+  "L": 255,
+  "seed": 49,
+  "epochs": 300,
+  "det": false,
+  "ann_acc": 96.87,
+  "snn_acc": {
+    "2": 72.01,
+    "3": 78.29,
+    "4": 82.78,
+    "8": 91.56,
+    "15": 95.26,
+    "16": 95.46,
+    "32": 96.53
+  },
+  "train_time_s": 13584.1,
+  "results_tag": "nodet"
+}

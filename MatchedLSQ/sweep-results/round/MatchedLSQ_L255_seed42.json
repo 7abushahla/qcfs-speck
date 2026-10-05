@@ -1,0 +1,20 @@
+{
+  "method": "MatchedLSQ",
+  "arch": "resnet18",
+  "L": 255,
+  "seed": 42,
+  "epochs": 300,
+  "det": true,
+  "ann_acc": 96.8,
+  "snn_acc": {
+    "2": 70.23,
+    "3": 78.0,
+    "4": 83.43,
+    "8": 91.72,
+    "15": 95.26,
+    "16": 95.49,
+    "32": 96.42
+  },
+  "train_time_s": 14271.7,
+  "results_tag": "round"
+}

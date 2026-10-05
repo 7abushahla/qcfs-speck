@@ -1,0 +1,34 @@
+{
+ "15": {
+  "spikes_before_pulse": 0,
+  "state_before": -5,
+  "spikes_on_pulse": 1,
+  "state_after_pulse": 5,
+  "spikes_after_release": 0,
+  "state_final": -15,
+  "expected_if_tail_lands_first": {
+   "spikes": 1,
+   "state": -15
+  },
+  "expected_if_pulse_first": {
+   "spikes": 0,
+   "state": -5
+  }
+ },
+ "25": {
+  "spikes_before_pulse": 0,
+  "state_before": 5,
+  "spikes_on_pulse": 1,
+  "state_after_pulse": 15,
+  "spikes_after_release": 0,
+  "state_final": -5,
+  "expected_if_tail_lands_first": {
+   "spikes": 1,
+   "state": -5
+  },
+  "expected_if_pulse_first": {
+   "spikes": 0,
+   "state": 5
+  }
+ }
+}

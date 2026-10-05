@@ -1,0 +1,17 @@
+# Conda env for training on the cluster. Mirrors scripts/cluster/setup-env.sh, which is the version
+# actually run on the login node; keep the two in sync. torch/torchvision come from the cu128 index
+# because the cluster driver is CUDA 12.8 and default PyPI wheels are CUDA 13 builds.
+#
+#   conda env create -f environment.yml
+#   conda activate qcfs-speck
+name: qcfs-speck
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch==2.10.0
+      - torchvision==0.25.0
+      - -r requirements-train.txt

@@ -1,0 +1,20 @@
+{
+  "method": "MatchedLSQ",
+  "arch": "vgg16",
+  "L": 3,
+  "seed": 45,
+  "epochs": 300,
+  "det": false,
+  "ann_acc": 95.07,
+  "snn_acc": {
+    "2": 90.73,
+    "3": 92.02,
+    "4": 92.68,
+    "8": 94.11,
+    "15": 94.71,
+    "16": 94.72,
+    "32": 94.8
+  },
+  "train_time_s": 10521.1,
+  "results_tag": "nodet"
+}

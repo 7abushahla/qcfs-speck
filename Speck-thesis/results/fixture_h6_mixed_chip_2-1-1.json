@@ -1,0 +1,112 @@
+{
+ "horizons": [
+  2,
+  1,
+  1
+ ],
+ "thetas": [
+  8,
+  4,
+  2
+ ],
+ "B": [
+  42,
+  27,
+  36
+ ],
+ "images": [
+  {
+   "image": 0,
+   "spikes": [
+    30,
+    17,
+    4
+   ],
+   "exact": true
+  },
+  {
+   "image": 1,
+   "spikes": [
+    19,
+    12,
+    7
+   ],
+   "exact": true
+  },
+  {
+   "image": 2,
+   "spikes": [
+    11,
+    6,
+    6
+   ],
+   "exact": true
+  },
+  {
+   "image": 3,
+   "spikes": [
+    24,
+    16,
+    7
+   ],
+   "exact": true
+  },
+  {
+   "image": 4,
+   "spikes": [
+    18,
+    14,
+    5
+   ],
+   "exact": true
+  },
+  {
+   "image": 5,
+   "spikes": [
+    39,
+    22,
+    7
+   ],
+   "exact": true
+  },
+  {
+   "image": 6,
+   "spikes": [
+    61,
+    22,
+    5
+   ],
+   "exact": true
+  },
+  {
+   "image": 7,
+   "spikes": [
+    27,
+    17,
+    7
+   ],
+   "exact": true
+  },
+  {
+   "image": 8,
+   "spikes": [
+    21,
+    13,
+    7
+   ],
+   "exact": true
+  },
+  {
+   "image": 9,
+   "spikes": [
+    19,
+    9,
+    5
+   ],
+   "exact": true
+  }
+ ],
+ "exact": true,
+ "time": "2026-10-01T15:29:02",
+ "board": "SYNS91105080F6"
+}

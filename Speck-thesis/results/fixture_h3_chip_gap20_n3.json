@@ -1,0 +1,494 @@
+{
+ "images": [
+  {
+   "image": 0,
+   "steps": [
+    {
+     "step": 0,
+     "spikes": [
+      11,
+      13,
+      5
+     ],
+     "ref": [
+      11,
+      13,
+      5
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 5581,
+     "first_exit_us": [
+      25601,
+      25887,
+      25929
+     ],
+     "last_exit_us": [
+      25674,
+      25904,
+      25934
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    },
+    {
+     "step": 1,
+     "spikes": [
+      19,
+      15,
+      6
+     ],
+     "ref": [
+      19,
+      15,
+      6
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 5569,
+     "first_exit_us": [
+      25589,
+      25888,
+      25929
+     ],
+     "last_exit_us": [
+      25676,
+      25907,
+      25935
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    },
+    {
+     "step": 2,
+     "spikes": [
+      11,
+      16,
+      5
+     ],
+     "ref": [
+      11,
+      16,
+      5
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 5581,
+     "first_exit_us": [
+      25601,
+      25887,
+      25929
+     ],
+     "last_exit_us": [
+      25674,
+      25907,
+      25934
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    },
+    {
+     "step": 3,
+     "spikes": [
+      15,
+      16,
+      6
+     ],
+     "ref": [
+      15,
+      16,
+      6
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 5581,
+     "first_exit_us": [
+      25601,
+      25887,
+      25929
+     ],
+     "last_exit_us": [
+      25674,
+      25906,
+      25935
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    }
+   ],
+   "exact": true
+  },
+  {
+   "image": 1,
+   "steps": [
+    {
+     "step": 0,
+     "spikes": [
+      8,
+      8,
+      5
+     ],
+     "ref": [
+      8,
+      8,
+      5
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 9189,
+     "first_exit_us": [
+      29209,
+      29495,
+      29537
+     ],
+     "last_exit_us": [
+      29289,
+      29509,
+      29542
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    },
+    {
+     "step": 1,
+     "spikes": [
+      11,
+      11,
+      6
+     ],
+     "ref": [
+      11,
+      11,
+      6
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 9189,
+     "first_exit_us": [
+      29209,
+      29495,
+      29537
+     ],
+     "last_exit_us": [
+      29289,
+      29515,
+      29543
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    },
+    {
+     "step": 2,
+     "spikes": [
+      7,
+      8,
+      6
+     ],
+     "ref": [
+      7,
+      8,
+      6
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 9189,
+     "first_exit_us": [
+      29209,
+      29495,
+      29537
+     ],
+     "last_exit_us": [
+      29289,
+      29509,
+      29543
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    },
+    {
+     "step": 3,
+     "spikes": [
+      13,
+      10,
+      6
+     ],
+     "ref": [
+      13,
+      10,
+      6
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 9189,
+     "first_exit_us": [
+      29209,
+      29495,
+      29537
+     ],
+     "last_exit_us": [
+      29291,
+      29511,
+      29543
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    }
+   ],
+   "exact": true
+  },
+  {
+   "image": 2,
+   "steps": [
+    {
+     "step": 0,
+     "spikes": [
+      5,
+      5,
+      4
+     ],
+     "ref": [
+      5,
+      5,
+      4
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 7427,
+     "first_exit_us": [
+      27447,
+      27732,
+      27774
+     ],
+     "last_exit_us": [
+      27529,
+      27745,
+      27778
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    },
+    {
+     "step": 1,
+     "spikes": [
+      6,
+      5,
+      5
+     ],
+     "ref": [
+      6,
+      5,
+      5
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 7427,
+     "first_exit_us": [
+      27447,
+      27732,
+      27774
+     ],
+     "last_exit_us": [
+      27496,
+      27743,
+      27779
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    },
+    {
+     "step": 2,
+     "spikes": [
+      4,
+      6,
+      6
+     ],
+     "ref": [
+      4,
+      6,
+      6
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 7427,
+     "first_exit_us": [
+      27447,
+      27732,
+      27774
+     ],
+     "last_exit_us": [
+      27529,
+      27745,
+      27781
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    },
+    {
+     "step": 3,
+     "spikes": [
+      10,
+      7,
+      5
+     ],
+     "ref": [
+      10,
+      7,
+      5
+     ],
+     "spikes_equal": true,
+     "states_equal": true,
+     "certificate": true,
+     "certificate_complete": true,
+     "core0_check_slack_us": 7427,
+     "first_exit_us": [
+      27447,
+      27732,
+      27774
+     ],
+     "last_exit_us": [
+      27529,
+      27752,
+      27779
+     ],
+     "check_release_us": [
+      20020,
+      20080,
+      20140
+     ],
+     "rearm_release_us": [
+      20040,
+      20100,
+      20160
+     ]
+    }
+   ],
+   "exact": true
+  }
+ ],
+ "B_trace": [
+  54,
+  34,
+  98
+ ],
+ "cores": [
+  0,
+  1,
+  2
+ ],
+ "gap_us": 20,
+ "exact": true,
+ "certificate": true,
+ "time": "2026-10-01T15:30:14",
+ "board": "SYNS91105080F6",
+ "samna": "0.48.6.0"
+}

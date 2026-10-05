@@ -1,0 +1,50 @@
+{
+ "time": "2026-10-01T16:03:49",
+ "rows": [
+  {
+   "N": 1000,
+   "expected": 2000,
+   "received": 1998,
+   "lost": 2,
+   "first_exit_us": 11690,
+   "last_exit_us": 14247,
+   "span_us": 2557,
+   "us_per_input_event": 2.557,
+   "host_write_s": null
+  },
+  {
+   "N": 5000,
+   "expected": 10000,
+   "received": 10002,
+   "lost": -2,
+   "first_exit_us": 3932,
+   "last_exit_us": 16733,
+   "span_us": 12801,
+   "us_per_input_event": 2.5602,
+   "host_write_s": null
+  },
+  {
+   "N": 20000,
+   "expected": 40000,
+   "received": 40002,
+   "lost": -2,
+   "first_exit_us": 10398,
+   "last_exit_us": 61599,
+   "span_us": 51201,
+   "us_per_input_event": 2.56005,
+   "host_write_s": null
+  },
+  {
+   "N": 50000,
+   "expected": 100000,
+   "received": 100002,
+   "lost": -2,
+   "first_exit_us": 21589,
+   "last_exit_us": 149590,
+   "span_us": 128001,
+   "us_per_input_event": 2.56002,
+   "host_write_s": null
+  }
+ ],
+ "samna": "0.48.6.0"
+}

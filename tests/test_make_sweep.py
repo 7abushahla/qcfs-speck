@@ -1,0 +1,112 @@
+"""Tests for scripts/make_sweep.py. Standard library only, so they run on the login node and on a laptop.
+
+    python tests/test_make_sweep.py        # or: python -m pytest tests/ -q
+"""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from make_sweep import Arm, expand_arms, pack_jobs, render_job, write_sweep  # noqa: E402
+
+
+def test_expand_arms_order_and_count():
+    arms = expand_arms(methods=["QCFS", "MatchedLSQ"], archs=["vgg16"], Ls=[3, 15, 255], seeds=[42, 43, 44])
+    assert len(arms) == 18
+    # seeds innermost: a job cut short by the walltime leaves whole (method, arch, L) cells
+    assert [a.seed for a in arms[:3]] == [42, 43, 44]
+    assert arms[0] == Arm("QCFS", "vgg16", 3, 42)
+    assert arms[-1] == Arm("MatchedLSQ", "vgg16", 255, 44)
+
+
+def test_expand_arms_rejects_unknown_method():
+    try:
+        expand_arms(methods=["LSQ"], archs=["vgg16"], Ls=[3], seeds=[42])
+    except ValueError as e:
+        assert "LSQ" in str(e)
+    else:
+        raise AssertionError("unknown method accepted")
+
+
+def test_pack_jobs():
+    arms = expand_arms(methods=["QCFS"], archs=["vgg16"], Ls=[3, 15, 255], seeds=[42, 43, 44])
+    assert [len(j) for j in pack_jobs(arms, 1)] == [1] * 9
+    assert [len(j) for j in pack_jobs(arms, 3)] == [3, 3, 3]
+    assert [len(j) for j in pack_jobs(arms, 4)] == [4, 4, 1]
+
+
+def test_render_job_contents():
+    arms = [Arm("MatchedLSQ", "vgg16", 15, 43)]
+    text = render_job(arms, job_name="qs-test", time="24:00:00", mem="8G", cpus=4, env="qcfs-speck",
+                      epochs=300, batch_size=300, lr=0.1, wd=5e-4, workers=0, det=True,
+                      results_tag="nice", extra="--pixel-bits 4")
+    for needle in [
+        "#SBATCH --account=acc-mialhajri",
+        "#SBATCH --partition=gpu",
+        "#SBATCH --gres=gpu:1",
+        "#SBATCH --cpus-per-task=4",
+        "#SBATCH --mem=8G",
+        "#SBATCH --time=24:00:00",
+        "#SBATCH --job-name=qs-test",
+        "#SBATCH --output=logs/slurm/%x-%j.out",
+        "export CUBLAS_WORKSPACE_CONFIG=:4096:8",
+        'export CIFAR10_ROOT="$REPO_ROOT/data/cifar10"',
+        "MatchedLSQ/sweep_seeds.py",
+        "--arch=vgg16",
+        "--seeds=43",
+        "--L=15",
+        "--epochs=300",
+        "--batch-size=300",
+        "--workers=0",
+        "--det",
+        "--results-tag=nice",
+        "--pixel-bits 4",
+        '--dev="${CUDA_VISIBLE_DEVICES:-0}"',
+    ]:
+        assert needle in text, needle
+    # the job refuses to run anywhere but the repository root
+    assert "QCFS/sweep_seeds.py" in text and "[FATAL] not at the repo root" in text
+
+
+def test_render_job_without_det_or_tag():
+    text = render_job([Arm("QCFS", "resnet18", 3, 42)], job_name="x", time="1:00:00", mem="8G", cpus=4,
+                      env="qcfs-speck", epochs=1, batch_size=300, lr=0.1, wd=5e-4, workers=4, det=False,
+                      results_tag=None, extra="")
+    assert " --det" not in text and "--results-tag" not in text
+
+
+def test_write_sweep_files_parse_and_are_deterministic():
+    with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+        argv = ["--methods", "QCFS,MatchedLSQ", "--archs", "vgg16", "--Ls", "3,15", "--seeds", "42,43",
+                "--group-size", "2", "--name", "smoke"]
+        paths1 = write_sweep(argv + ["--out", d1])
+        paths2 = write_sweep(argv + ["--out", d2])
+        assert len(paths1) == 4
+        for p1, p2 in zip(paths1, paths2):
+            assert p1.name == p2.name and p1.read_text() == p2.read_text()
+            subprocess.run(["bash", "-n", str(p1)], check=True)
+        submit = Path(d1) / "submit_all.sh"
+        subprocess.run(["bash", "-n", str(submit)], check=True)
+        body = submit.read_text()
+        assert all(p.name in body for p in paths1)
+
+
+def test_results_tag_validated():
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            write_sweep(["--methods", "QCFS", "--archs", "vgg16", "--Ls", "3", "--seeds", "42",
+                         "--results-tag", "bad tag", "--out", d])
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("invalid results tag accepted")
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            print(f"PASS {name}")

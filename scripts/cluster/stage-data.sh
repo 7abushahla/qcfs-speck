@@ -1,0 +1,33 @@
+#!/bin/bash
+# Download CIFAR-10 into data/cifar10. Run on the LOGIN node; compute nodes are offline.
+#
+#   bash scripts/cluster/stage-data.sh
+#
+# Every job reads CIFAR10_ROOT=<repo>/data/cifar10. torchvision loads the five
+# training batches and the test batch into memory once per run (about 180 MB),
+# so, unlike an image-folder dataset, nothing is gained by staging to the node's
+# /scratch: the shared mount is read once at startup, not every epoch.
+
+set -euo pipefail
+
+ENV_NAME="${ENV_NAME:-qcfs-speck}"
+CONDA_SH="${CONDA_SH:-/opt/miniconda/etc/profile.d/conda.sh}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DATA="$REPO_ROOT/data/cifar10"
+
+# shellcheck disable=SC1090
+source "$CONDA_SH"
+conda activate "$ENV_NAME"
+[[ "$(basename "$CONDA_PREFIX")" == "$ENV_NAME" ]] || { echo "[stage-data] FATAL: wrong env" >&2; exit 1; }
+
+mkdir -p "$DATA"
+python - "$DATA" <<'PY'
+import sys
+from torchvision.datasets import CIFAR10
+root = sys.argv[1]
+train = CIFAR10(root, train=True, download=True)
+test = CIFAR10(root, train=False, download=True)
+# A truncated download otherwise surfaces much later as an unexplained accuracy gap.
+assert len(train) == 50000 and len(test) == 10000, (len(train), len(test))
+print(f"[stage-data] CIFAR-10 ready at {root}: train {len(train)}, test {len(test)}")
+PY

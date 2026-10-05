@@ -1,0 +1,55 @@
+{
+ "time": "2026-10-01T16:15:15",
+ "B": 100,
+ "bound": 30.0,
+ "map": [
+  2,
+  32,
+  32
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "ref_spikes": 350,
+   "chip_spikes": 350,
+   "spikes_equal": true,
+   "states_equal": true,
+   "spikes_on_pulse": 0,
+   "spikes_on_flush": 0,
+   "max_state_error": 0
+  },
+  {
+   "step": 1,
+   "ref_spikes": 252,
+   "chip_spikes": 252,
+   "spikes_equal": true,
+   "states_equal": true,
+   "spikes_on_pulse": 0,
+   "spikes_on_flush": 0,
+   "max_state_error": 0
+  },
+  {
+   "step": 2,
+   "ref_spikes": 156,
+   "chip_spikes": 156,
+   "spikes_equal": true,
+   "states_equal": true,
+   "spikes_on_pulse": 0,
+   "spikes_on_flush": 0,
+   "max_state_error": 0
+  },
+  {
+   "step": 3,
+   "ref_spikes": 139,
+   "chip_spikes": 139,
+   "spikes_equal": true,
+   "states_equal": true,
+   "spikes_on_pulse": 1,
+   "spikes_on_flush": 0,
+   "max_state_error": 0
+  }
+ ],
+ "exact": true,
+ "board": "SYNS91105080F6",
+ "samna": "0.48.6.0"
+}
