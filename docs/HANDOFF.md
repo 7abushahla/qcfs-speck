@@ -150,3 +150,31 @@ Two actions.
 4. Readout threshold at the QAT switch (issue 1), then VGG-16 and the `matched` (QCFSActQ) pairs.
 5. Integer reference SNN and offset calibration: the trace bound replaces P_up.
 6. PTQ baseline row: the float checkpoint through sinabs `discretize=True` against the QAT stage, same network and seed.
+
+## 8. M3 result: the token budget cannot host a trained network (8 October, evening)
+
+M3 is implemented (`Speck/deploy/layers.py`, `reference.py`, `calibrate.py`, `scripts/mapping_report.py`; `train_speck.py --theta-from budget`). The first run of the budget rule on the 100-epoch float VGG-8 (seed 42, `results/train_before_readout_fix/`) chose `theta_ints = [2, 8, 2, 4, 2, 4, 2, 2]`, which leaves the network at chance (val 10.36 before and after 20 epochs of fine-tuning, `results/probe_budget/vgg8_speck_if_L15_k4_s42_qat.json`). The decomposition on 50 calibration images, with the thresholds of the ai8x rule (quantile 1.0, weights filling int8):
+
+| layer | θ | P_max | P/θ | v_prev max | v/θ | B_cal | B/θ | θ that fits, full bound | θ that fits, drive only | neurons carrying at T |
+|---|---|---|---|---|---|---|---|---|---|---|
+| conv1 | 92 | 870 | 9.5 | 10098 | 109.8 | 10847 | 117.9 | 0 | 12 | 2.9 % |
+| conv2 | 290 | 1021 | 3.5 | 3414 | 11.8 | 3746 | 12.9 | 8 | 32 | 0.1 % |
+| conv3 | 134 | 1163 | 8.7 | 5217 | 38.9 | 5707 | 42.6 | 2 | 12 | 5.6 % |
+| conv4 | 312 | 1260 | 4.0 | 5552 | 17.8 | 6224 | 19.9 | 4 | 28 | 0.4 % |
+| conv5 | 466 | 2217 | 4.8 | 16220 | 34.8 | 17491 | 37.5 | 2 | 24 | 1.3 % |
+| conv6 | 452 | 2055 | 4.5 | 7042 | 15.6 | 7898 | 17.5 | 6 | 24 | 0.1 % |
+| fc1 | 800 | 4693 | 5.9 | 19445 | 24.3 | 20871 | 26.1 | 4 | 18 | 6.1 % |
+| fc2 | 64 | 240 | 3.8 | 1882 | 29.4 | 2035 | 31.8 | 2 | 30 | 10.8 % |
+
+T = 15. At T = 3 the same network gives B/θ of 3.2 to 24.2 and a fitting θ of 4 to 34.
+
+Reading. B/θ is scale free (the drive and the carry are both linear in θ), so no threshold fits: the budget rule can only shrink the integers until the network is dead. Two terms make B. The positive-only drive P is 3.5 to 9.5 θ per step, which alone would cap θ at 12 to 32 (three to five bit weights). The carry dominates: a saturated neuron (ANN pre-activation above λ) keeps v(t) = v(t−1) + I − θ under reset by subtraction, so v grows by (x/λ − 1) θ per step for T − 1 steps; the top first-layer neuron reaches 110 θ. The carry comes from 0.1 to 11 % of the neurons, but Assumption 2 is a maximum. The plan's reconciliation row 11 and the 2026-10-08 decision-log row ("θ from the budget") are therefore not executable as written; gate G-B fails in its first form on the first trained network.
+
+What this is not. It is not a bug in the reference (the mapping tests pass, the budget JSON reproduces from the checkpoint), not the quantile (1.0 everywhere), and not fixable by fine-tuning (the start is dead).
+
+Routes, for decision.
+
+1. Threshold gating instead of offset arming (new). Keep every layer's `threshold_high` at 32767 while a step's events accumulate (nothing fires, states stay below saturation by Assumption 3), then write the layer's threshold to θ, deliver one zero-weight touch per neuron (a lattice frame; a zero-weight update runs the test, Remark 3), and write the threshold back. The check is Lemma 3 with B = 0, so there is no budget, the weights fill int8 and the ai8x rule stands. Needs two facts from the kit: `samna.speck2f.event.WriteRegisterValue(address, data)` exists but the register map is undocumented, so the threshold register must be located by a `ReadRegisterValue` sweep over two configurations differing only in `threshold_high`, and the write must preserve states and order in the input FIFO (the bias write did, `apply_configuration` did not). In Specksim the IAF filter's threshold is set by `set_parameters(n_channels, in_shape, spike_threshold, min_v_mem)` (sinabs `specksim.py`), so parity can be probed on the laptop now. Cost per step and layer: two register writes and a touch frame of (H_in/κ)² events.
+2. Shrink the carry by training and accept the drive. A saturation penalty on (x/λ − 1)+ during QAT, T small, per-input verification only. Even with no carry the drive caps θ at 12 to 32, so three to five bit weights, and the carry of the few saturated neurons is never guaranteed.
+3. The large-offset regime (bias pulse, B ≤ 32767) where the leak reaches. Covers 32×32 and 1×1 maps only (conv1, conv2, fc2 of VGG-8); Specksim has no bias path. Not a route for this network.
+4. The plan's G-B fallback. Report the accuracy at the admissible scale, which here is chance.
