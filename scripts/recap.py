@@ -69,7 +69,7 @@ def main(argv=None):
     out_dir = Path(a.out_dir) if a.out_dir else a.ckpt.parent
     rec = dict(tag=tag, stage="recap", args=vars(a) | dict(ckpt=str(a.ckpt)), source=rec0["tag"], device=str(device))
 
-    report = calibrate(layers_from_model(model), loaders["cal"], T=ta.L, k=ta.k)
+    report = calibrate(layers_from_model(model), loaders["cal"], T=ta.L, k=ta.k, device=device)
     rec.update(theta_ints_before=list(rec0["theta_ints"]), range_ok_before=range_ok(report),
                calibration_before=_compact(report), val_acc_before=rec0["best_val_acc"], test_acc_before=rec0["test_acc"],
                test_snn_acc_before=rec0.get("test_snn_acc"))
@@ -77,7 +77,8 @@ def main(argv=None):
           f"test {rec['test_acc_before']:.2f}")
 
     def recap(label):
-        thetas, rep, factors = theta_from_range(model, loaders["cal"], T=ta.L, k=ta.k, start_quantile=None)
+        thetas, rep, factors = theta_from_range(model, loaders["cal"], T=ta.L, k=ta.k, start_quantile=None,
+                                                device=device)
         print(f"[{tag}] {label}: factors {[round(f, 3) for f in factors]}  theta_ints {thetas}  "
               f"within int16 {range_ok(rep)}")
         return thetas, rep, factors
@@ -92,7 +93,7 @@ def main(argv=None):
                            ta.logit_scale, ta.loss_on)
         model.load_state_dict(res["best"]["state"])
         freeze_theta_ints(model)
-        report = calibrate(layers_from_model(model), loaders["cal"], T=ta.L, k=ta.k)
+        report = calibrate(layers_from_model(model), loaders["cal"], T=ta.L, k=ta.k, device=device)
         rec.update(curve=res["curve"], best_epoch=res["best"]["epoch"], range_ok_after_finetune=range_ok(report),
                    calibration_after_finetune=_compact(report))
         print(f"[{tag}] after {a.epochs} epochs at lr {a.lr}: val {res['best']['val']:.2f}, "

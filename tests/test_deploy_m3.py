@@ -270,3 +270,20 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print(f"PASS {name}")
+
+
+def test_batched_calibration_equals_the_sequential_trace():
+    # the device-aware, batched trace of calibrate must reproduce the image-by-image reference's statistics exactly
+    net = _trained_like_net(theta=64)
+    layers = layers_from_model(net)
+    torch.manual_seed(3)
+    imgs = [torch.randint(0, 16, (3, 32, 32)) for _ in range(5)]
+    seq = calibrate(layers, imgs, T=4, k=4, sequential=True)
+    devices = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
+    for dev in devices:
+        bat = calibrate(layers, imgs, T=4, k=4, device=dev, batch=2)     # three batches, the last one short
+        for a, b in zip(seq, bat):
+            for key in ("B_cal", "B", "B_static", "state_min", "state_max", "bound_cal", "P_max", "N_min",
+                        "floor_margin", "sat_margin", "feasible_cal"):
+                assert a[key] == b[key], (dev, a["layer"], key, a[key], b[key])
+            assert a["at_image_step"] == b["at_image_step"], (dev, a["layer"], a["at_image_step"], b["at_image_step"])

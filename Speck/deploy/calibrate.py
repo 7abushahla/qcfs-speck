@@ -14,6 +14,7 @@ import math
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 from .layers import Layer, bias_frames
 from .reference import reference
@@ -26,9 +27,43 @@ def _amp_in(layers, l):
     return 1 if l == 0 or layers[l - 1].pool_after == 1 else layers[l - 1].pool_after ** 2
 
 
-def calibrate(layers, images, T, k=4, planes=True, margin_frac=0.1, margin_min=2):
-    """Per layer: B_cal, B, B_static, state extremes, used weight range, bias extremes and frames, feasibility under
-    B <= 127."""
+def _trace_extremes(layers, images, T, k, planes, device=None, batch=25):
+    """The calibration's per-layer trace statistics, (worst, vmin, vmax), from the integer reference run on batches of
+    images on `device` (float64 on the GPU is exact for these integers, the chip-faithful rule unchanged): worst[l] is
+    (max over images and steps of v(t-1) + pos(t) - theta, (image, step)) and vmin[l], vmax[l] the state extremes."""
+    from .encoding import planes_from_image
+    from .reference import sum_pool
+    n = len(layers)
+    dev = torch.device(device) if device is not None else torch.device("cpu")
+    Ls = [L.to(dev) for L in layers]
+    worst = [(-math.inf, None)] * n
+    vmin = [math.inf] * n
+    vmax = [-math.inf] * n
+    for start in range(0, len(images), batch):
+        imgs = images[start:start + batch]
+        x0 = torch.stack([planes_from_image(im, k) if planes else torch.as_tensor(im) for im in imgs]).double().to(dev)
+        v = [torch.full((len(imgs),) + L.shape, float(L.v0), dtype=torch.float64, device=dev) for L in Ls]
+        for t in range(T):
+            x = x0
+            for l, L in enumerate(Ls):
+                I = L.drive_batch(x)
+                pos = L.drive_pos_batch(x)
+                val = (v[l] + pos - L.theta).flatten(1).max(dim=1).values   # per image, before this step's update
+                m, i = val.max(dim=0)
+                if float(m) > worst[l][0]:
+                    worst[l] = (float(m), (start + int(i), t))
+                m = v[l] + I
+                s = (m >= L.theta).double()
+                v[l] = m - s * L.theta
+                vmin[l] = min(vmin[l], float(v[l].min()))
+                vmax[l] = max(vmax[l], float(v[l].max()))
+                x = F.avg_pool2d(s, L.pool_after) * (L.pool_after ** 2) if L.pool_after > 1 else s
+    return worst, vmin, vmax
+
+
+def _trace_extremes_sequential(layers, images, T, k, planes):
+    """The same statistics image by image through `reference` (the original path, kept for the equality test)."""
+    from .reference import reference
     n = len(layers)
     worst = [(-math.inf, None)] * n
     vmin = [math.inf] * n
@@ -43,6 +78,17 @@ def calibrate(layers, images, T, k=4, planes=True, margin_frac=0.1, margin_min=2
                     worst[l] = (val, (i, t))
                 vmin[l] = min(vmin[l], float(states[l][t].min()))
                 vmax[l] = max(vmax[l], float(states[l][t].max()))
+    return worst, vmin, vmax
+
+
+def calibrate(layers, images, T, k=4, planes=True, margin_frac=0.1, margin_min=2, device=None, batch=25,
+              sequential=False):
+    """Per layer: B_cal, B, B_static, state extremes, used weight range, bias extremes and frames, feasibility under
+    B <= 127. The trace runs on `device` in batches (None: the CPU); sequential=True takes the image-by-image path."""
+    if sequential:
+        worst, vmin, vmax = _trace_extremes_sequential(layers, images, T, k, planes)
+    else:
+        worst, vmin, vmax = _trace_extremes(layers, images, T, k, planes, device, batch)
     out = []
     for l, L in enumerate(layers):
         amp = _amp_in(layers, l)
@@ -75,7 +121,7 @@ def calibrate(layers, images, T, k=4, planes=True, margin_frac=0.1, margin_min=2
 
 
 def theta_from_budget(model, images, T, k=None, margin_frac=0.1, margin_min=2, budget=SYNAPTIC, passes=3,
-                      start_quantile=1.0):
+                      start_quantile=1.0, device=None):
     """Choose each layer's even integer threshold as the largest that keeps its calibrated offset within the budget.
 
     Starts from the no-clipping threshold (choose_theta_ints at quantile 1.0, the weights fill int8 without clipping),
@@ -90,7 +136,7 @@ def theta_from_budget(model, images, T, k=None, margin_frac=0.1, margin_min=2, b
     report = None
     for _ in range(passes):
         layers = layers_from_model(model)
-        report = calibrate(layers, images, T, k, True, margin_frac, margin_min)
+        report = calibrate(layers, images, T, k, True, margin_frac, margin_min, device=device)
         changed = False
         for conv_spec, r in zip(_convs(model), report):
             if r["B"] > budget:
@@ -103,7 +149,7 @@ def theta_from_budget(model, images, T, k=None, margin_frac=0.1, margin_min=2, b
             break
     thetas = freeze_theta_ints(model)
     layers = layers_from_model(model)
-    report = calibrate(layers, images, T, k, True, margin_frac, margin_min)
+    report = calibrate(layers, images, T, k, True, margin_frac, margin_min, device=device)
     return thetas, report
 
 
@@ -118,7 +164,7 @@ def ladder_step(thetas, report):
 
 
 def theta_from_range(model, images, T, k=None, margin_frac=0.1, margin_min=2, ceil=CEIL, floor=FLOOR, passes=3,
-                     start_quantile=1.0):
+                     start_quantile=1.0, device=None):
     """Under threshold scheduling the one numerical condition is the membrane range: on the calibration images every
     accumulated state must stay below the raised threshold (a state that reaches 32767 fires) and above the floor.
     Start from the weight-range thresholds (quantile 1.0, integers filling int8), run the integer reference, and where
@@ -138,7 +184,7 @@ def theta_from_range(model, images, T, k=None, margin_frac=0.1, margin_min=2, ce
     report = None
     for _ in range(passes):
         layers = layers_from_model(model)
-        report = calibrate(layers, images, T, k, True, margin_frac, margin_min)
+        report = calibrate(layers, images, T, k, True, margin_frac, margin_min, device=device)
         changed = False
         for conv, r in zip(convs, report):
             top = r["state_max"] + r["P_max"]                      # the largest value a state can reach next step
@@ -159,7 +205,7 @@ def theta_from_range(model, images, T, k=None, margin_frac=0.1, margin_min=2, ce
             break
     thetas = freeze_theta_ints(model)
     layers = layers_from_model(model)
-    report = calibrate(layers, images, T, k, True, margin_frac, margin_min)
+    report = calibrate(layers, images, T, k, True, margin_frac, margin_min, device=device)
     capped = [t / t0 for t, t0 in zip(thetas, theta0)]
     return thetas, report, capped
 

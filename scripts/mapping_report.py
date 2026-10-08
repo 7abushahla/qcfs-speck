@@ -29,11 +29,11 @@ from deploy.layers import layers_from_checkpoint  # noqa: E402
 from sweep_cifar10 import get_cal_images  # noqa: E402
 
 
-def mapping(ckpt: Path, images: list, T: int, k: int) -> dict:
+def mapping(ckpt: Path, images: list, T: int, k: int, device=None) -> dict:
     rec = torch.load(ckpt, map_location="cpu", weights_only=False)["record"]
     mode = rec["args"]["mode"]
     layers = layers_from_checkpoint(ckpt, mode)
-    report = calibrate(layers, images, T, k)
+    report = calibrate(layers, images, T, k, device=device)
     thetas = [L.theta for L in layers]
     for r in report:
         r["top"] = r["state_max"] + r["P_max"]                 # the largest state one more step can reach
@@ -53,11 +53,12 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=1000, help="calibration images from cal1000")
     ap.add_argument("--T", type=int, default=None, help="horizon (default L)")
     ap.add_argument("--data-root", default=None)
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args(argv)
     rec = torch.load(a.ckpt, map_location="cpu", weights_only=False)["record"]
     k, L = rec["args"]["k"], rec["args"]["L"]
     images = get_cal_images(k, a.n, Path(a.data_root) if a.data_root else None)
-    out = mapping(a.ckpt, images, a.T or L, k)
+    out = mapping(a.ckpt, images, a.T or L, k, device=a.device)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(out, indent=1))
     print(f"{'layer':8} {'theta':>5} {'w_min':>5} {'w_max':>5} {'b_max':>5} {'frames':>6} "

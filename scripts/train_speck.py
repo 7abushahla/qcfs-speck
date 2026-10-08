@@ -290,11 +290,11 @@ def run(argv=None, loaders=None, log=print) -> dict:
             rec["thresholds_at_switch"] = calibrate_thresholds(model, x0)
         fold_norms(model)
         if a.theta_from == "budget":
-            rec["theta_ints_at_switch"], report = theta_from_budget(model, loaders["cal"], T=a.L, k=a.k)
+            rec["theta_ints_at_switch"], report = theta_from_budget(model, loaders["cal"], T=a.L, k=a.k, device=device)
             rec["calibration_at_switch"] = _compact(report)
         elif a.theta_from == "range":
             rec["theta_ints_at_switch"], report, rec["theta_range_factor"] = theta_from_range(
-                model, loaders["cal"], T=a.L, k=a.k)
+                model, loaders["cal"], T=a.L, k=a.k, device=device)
             rec["calibration_at_switch"] = _compact(report)
             log(f"[{tag}] range cap factors {[round(f, 3) for f in rec['theta_range_factor']]}")
         else:
@@ -321,7 +321,7 @@ def run(argv=None, loaders=None, log=print) -> dict:
                test_acc=accuracy(model, loaders["test"], device), thresholds=_thresholds(model))
     if a.stage == "qat":
         rec["occupancy"] = integer_occupancy(model)
-        report = calibrate(layers_from_model(model), loaders["cal"], T=a.L, k=a.k)   # the fine-tuned integers
+        report = calibrate(layers_from_model(model), loaders["cal"], T=a.L, k=a.k, device=device)   # the fine-tuned integers
         rec["calibration"] = _compact(report)
         rec["feasible"] = all(r["feasible_cal"] for r in report)        # the former offset criterion, as a record
         rec["B_max"] = max(r["B"] for r in report)

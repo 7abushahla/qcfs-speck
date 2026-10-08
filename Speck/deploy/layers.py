@@ -10,7 +10,7 @@ one zero-position event per neuron per step through a kernel whose entry for fea
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 import torch.nn.functional as F
@@ -70,6 +70,19 @@ class Layer:
     def drive_pos(self, x: torch.Tensor) -> torch.Tensor:
         """The positive-only drive, the positive kernel contributions plus max(b, 0)."""
         return self.conv_pos(x) + self.bias.clamp(min=0).double()[:, None, None]
+
+    def drive_batch(self, x: torch.Tensor) -> torch.Tensor:
+        """x [N, cin, H, W] counts -> [N, cout, out, out], the drive of every image of the batch (float64, exact)."""
+        return F.conv2d(x.double(), self.w.double(), stride=self.stride, padding=self.pad) \
+            + self.bias.double()[None, :, None, None]
+
+    def drive_pos_batch(self, x: torch.Tensor) -> torch.Tensor:
+        return F.conv2d(x.double(), self.w.clamp(min=0).double(), stride=self.stride, padding=self.pad) \
+            + self.bias.clamp(min=0).double()[None, :, None, None]
+
+    def to(self, device) -> "Layer":
+        """A copy of the layer with its kernel and bias on `device` (the layers of a model live on the CPU)."""
+        return replace(self, w=self.w.to(device), bias=self.bias.to(device))
 
 
 def bias_frames(bias) -> int:
