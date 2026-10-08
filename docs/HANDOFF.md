@@ -151,6 +151,21 @@ Best validation accuracy over 100 epochs and the test accuracy of that epoch; `r
 
 Reading. Removing the bias and the batch-norm shift costs 6.6 points on VGG-8 and 5.2 on VGG-16 on the test set, with the bias-free arm also three to five times noisier across seeds. The gap is larger than any sensible margin, so "bias-free without significant impact" (Arfa et al.) does not describe these networks, and the per-step bias on the chip (H7, one additive bias tick per time-step, software reference in `logs/h7_software.json`, chip half pending the kit) is the mechanism that would recover it. Whether the gap survives the QAT stage is untested, since the QAT stage waits on the threshold decision of Section 8. Under threshold gating a bias tick delivered while the threshold sits at 32767 adds the bias without a test, which is cleaner than under arming.
 
+### 5.2 H7 on the kit (8 October, evening): the leak cannot carry a per-feature bias, a synaptic frame can
+
+`Speck/h7_bias_tick.py all` on H2's 4×4×4 layer: `no_tick` exact (the register alone does nothing), `bias_tick`, `bias_tick_late` and `two_ticks` mismatch. Per feature, features 1 and 2 equal the bias-free reference (never reached) and feature 0's neurons received, by address, the biases of features 0, 1, 2 and 3. `Speck/h7b_leak_layout.py` (one tick, no data, states read) states the rule on four maps (`Speck/results/h7b_leak_layout.json`):
+
+| map (F, H, W) | biases | neurons reached | values seen on feature 0 | values seen on feature 1 |
+|---|---|---|---|---|
+| 4, 4, 4 | 3, −2, 5, 0 | 9 of 64 | −2, 0, 3, 5 | 0 |
+| 2, 32, 32 | 3, −2 | 2045 of 2048 | −2, 0, 3 | −2, 3 |
+| 1, 32, 32 | 7 | 1024 of 1024 | 7 | |
+| 4, 8, 8 | 3, −2, 5, 1 | 61 of 256 | −2, 0, 1, 3, 5 | 0 |
+
+The leak walks packed indices i = 0 .. F·H·W − 1 and adds bias[i mod F] at address i, while a convolution map places feature f at f << 10 with x and y bit-interleaved below (Section 7.6 of the token document). The two layouts agree only on single-feature maps and 1×1 maps; the three unreached neurons per pulse are the pipeline tail. The A′ probe was exact because its two features carried the same bias. So the per-step bias of a converted network cannot be delivered through the leak on any multi-feature convolution layer, which includes every layer of VGG-8 and VGG-16 except the readout.
+
+`Speck/h7c_bias_frame.py`: the bias as one more input channel whose kernel entry for feature f is b_f, touched once per neuron per step by a lattice frame. On H2's layer with b = [3, −2, 5, 0] and B = 100: `bias_frame`, `bias_frame_early` and `two_frames` exact on every neuron and step against the QCFS rule with b and 2b (`Speck/results/h7_bias_tick.jsonl`). This is the mechanism for the per-step bias on the chip: it is data under the scheme (Corollary 1), costs one frame of (H_in/κ)² events per layer and step, needs |b_f| ≤ 127 in integer units per frame (larger biases take several frames or a split over channels), and enters the offset bound through P when positive. It is the same under threshold gating. The 6.6 and 5.2 points of Section 5.1 are therefore recoverable in principle; whether the integer bias of a folded batch norm fits one frame per layer is a per-network number for the mapping table.
+
 ## 6. Known open issues
 
 1. **The readout threshold.** With the loss on the linear logits the last layer's λ gets no training signal, so the spiking readout lags the logits (20.5% against 26.2% in the CPU probe). It should be set from the logit distribution at the QAT switch; not implemented.
