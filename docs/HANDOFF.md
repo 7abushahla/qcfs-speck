@@ -237,3 +237,20 @@ Consequences. Assumption 2 and the 127 budget disappear, so Θ returns to the we
 3. The mapping table under threshold scheduling (`scripts/mapping_report.py`: drop the offsets as the criterion, keep them as the record; add the saturation margins and the bias column).
 4. H8 at scale: a full lattice check frame on a 32×32×16 map, the cross-core order of register writes against spikes from another core, and the cost of two writes plus one frame per layer and step.
 5. The open items of Section 7 unchanged (cluster smoke jobs, PTQ baseline row, make_sweep wiring).
+
+### 10.1 The QAT batch at 20 epochs (8 October, night; `scripts/qat_batch.sh`, bias-free, Θ from the weight range, int8 weights)
+
+| network | seed | float val / test (100 ep) | val at the switch | QAT val / test (20 ep) | SNN T = 15 |
+|---|---|---|---|---|---|
+| VGG-8 | 42 | 82.02 / 81.46 | 79.28 | 81.58 / 80.97 | 79.80 |
+| VGG-8 | 43 | 79.96 / 79.30 | 77.64 | 79.88 / 78.61 | 78.15 |
+| VGG-8 | 44 | 81.08 / 79.38 | 78.50 | 80.62 / 79.17 | 78.22 |
+| VGG-16 | 42 | 88.88 / 88.22 | 87.74 | 89.52 / 88.68 | 88.46 |
+| VGG-16 | 43 | 89.54 / 88.70 | 88.18 | 89.60 / 89.25 | 89.11 |
+| VGG-16 | 44 | 88.34 / 88.08 | 87.38 | 88.50 / 88.36 | 88.65 |
+
+Reading. Quantizing the weights to int8 per tensor under the tied scale costs 0.3 to 0.7 points on VGG-8 and nothing on VGG-16 (the QAT stage ends above the float stage on all three seeds). The converted SNN at T = L sits within 0.2 to 1.2 points of the QAT ANN. The thresholds Θ run from 70 to 6,792 (deep VGG-16 layers), which is the range the offset scheme could never host and threshold scheduling does not care about; the saturation guard (states below 32767) is the only limit to check on them. Seed 44 of VGG-16 also ran on the 4090 (val 88.72 / test 88.38 / SNN 88.04) as an unintended repeat without `--det`: the two runs differ by 0.2 on the ANN and 0.6 on the SNN, which is the run-to-run spread to keep in mind when reading single-seed differences.
+
+### 10.2 Open A/B, the order of quantization (`scripts/ab_order.sh`, running on the 4090)
+
+Hamza's question of 8 October night: the recipe's float stage already carries the QCFS activation at L (progressive order, activations first, weights later), whereas Jacob et al. and ai8x train a plain float model and switch weight and activation quantization on together. Arm A (`--act relu`): ReLU float anchor, λ calibrated from activation statistics at the switch (`calibrate_thresholds`), then joint QAT with λ learned. Arm B: the current order. Same network, seed and total epochs (20 + 20), VGG-8 seed 42 first. The result decides the recipe and the manuscript's sentence "standard QAT after Jacob et al. and ai8x"; Arm C (everything from scratch, the QCFS way extended to the weights) needs the normalization folded inside the quantizer on the fly and is deferred.
