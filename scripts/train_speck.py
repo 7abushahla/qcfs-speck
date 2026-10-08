@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Two-stage training of the Speck networks: a float stage, then QAT as fine-tuning.
+
+  float  QCFS (mode if) or QCFSActQ (mode matched) activations, unquantized weights, ScaleNorm2d after every
+         convolution, thresholds initialized from the first batch; trained to near convergence.
+  qat    --init-from a float checkpoint: fold the ScaleNorm2d into the weights, choose each layer's even integer
+         threshold from its weights (quantile rule, ai8x's output shift transposed), switch the tied per-tensor
+         weight quantizer on and fine-tune. The validation accuracy right after the switch, before any fine-tuning,
+         is reported as val_acc_before_qat: the tied mapping applied post-training.
+
+Selection uses the val5000 split; the test set is evaluated once, on the selected checkpoint. Outputs
+<out-dir>/<arch>_<mode>_L<L>_k<k>_s<seed>_<stage>.{pth,json}; the .pth of the qat stage loads into the deployable
+norm-free network built with its theta_ints.
+
+    python scripts/train_speck.py --arch vgg8_speck --mode if --L 15 --seed 42 --stage float --epochs 300
+    python scripts/train_speck.py --arch vgg8_speck --mode if --L 15 --seed 42 --stage qat --epochs 60 --lr 0.01 \\
+        --init-from results/train/vgg8_speck_if_L15_k4_s42_float.pth
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+for _p in ("QCFS", "QCFSActQ", "common"):
+    if str(REPO_ROOT / _p) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / _p))
+
+from Models import init_weights_fixed  # noqa: E402
+from Models.speck import (  # noqa: E402
+    calibrate_thresholds, choose_theta_ints, fold_norms, integer_occupancy, set_quantize, threshold_of,
+    TiedQATConv2d,
+)
+from qcfs_equiv_models import SPECK_ARCHS, build_qcfs_equiv_model  # noqa: E402
+
+
+def parse(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--arch", choices=SPECK_ARCHS, required=True)
+    ap.add_argument("--mode", choices=("if", "matched"), default="if", help="if = QCFS, matched = QCFSActQ")
+    ap.add_argument("--L", type=int, required=True)
+    ap.add_argument("--k", type=int, default=4, help="pixel bits")
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--stage", choices=("float", "qat"), required=True)
+    ap.add_argument("--init-from", default=None, help="qat: the float-stage checkpoint")
+    ap.add_argument("--epochs", type=int, default=300)
+    ap.add_argument("--lr", type=float, default=None, help="default 0.1 (float), 0.01 (qat)")
+    ap.add_argument("--wd", type=float, default=5e-4)
+    ap.add_argument("--batch-size", type=int, default=128)
+    ap.add_argument("--workers", type=int, default=0)
+    ap.add_argument("--det", action="store_true", help="cudnn deterministic")
+    ap.add_argument("--theta-quantile", type=float, default=0.99, help="qat: |W| quantile placed at max_int")
+    ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")
+    ap.add_argument("--max-steps-per-epoch", type=int, default=None, help="probe runs only")
+    ap.add_argument("--snn-T", type=int, default=None, help="qat: SNN evaluation horizon (default L; 0 skips)")
+    ap.add_argument("--out-dir", default=str(REPO_ROOT / "results" / "train"))
+    ap.add_argument("--data-root", default=None)
+    a = ap.parse_args(argv)
+    if a.stage == "qat" and not a.init_from:
+        ap.error("--stage qat needs --init-from <float checkpoint>")
+    if a.lr is None:
+        a.lr = 0.1 if a.stage == "float" else 0.01
+    if a.snn_T is None:
+        a.snn_T = a.L
+    return a
+
+
+def _seed(seed: int, det: bool) -> None:
+    import random
+    import numpy as np
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = det
+    torch.backends.cudnn.benchmark = not det
+
+
+@torch.no_grad()
+def accuracy(model, loader, device) -> float:
+    model.eval()
+    hit = n = 0
+    for x, y in loader:
+        x, y = x.to(device), y.to(device)
+        hit += int((model(x).argmax(1) == y).sum())
+        n += len(y)
+    return 100.0 * hit / max(n, 1)
+
+
+def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=print) -> dict:
+    opt = torch.optim.SGD(model.parameters(), lr=lr, momentum=0.9, weight_decay=wd)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(epochs, 1))
+    best = dict(val=-1.0, epoch=-1, state=None)
+    curve = []
+    for ep in range(epochs):
+        model.train()
+        t0, tot, hit, n, loss_sum = time.time(), 0, 0, 0, 0.0
+        for step, (x, y) in enumerate(loaders["train"]):
+            if max_steps is not None and step >= max_steps:
+                break
+            x, y = x.to(device), y.to(device)
+            out = model(x)
+            loss = nn.functional.cross_entropy(out, y)
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            opt.step()
+            if not math.isfinite(loss.item()):
+                raise FloatingPointError(f"non-finite loss at epoch {ep} step {step}")
+            loss_sum += loss.item() * len(y)
+            hit += int((out.argmax(1) == y).sum())
+            n += len(y)
+        sched.step()
+        val = accuracy(model, loaders["val"], device)
+        curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val))
+        log(f"  epoch {ep + 1}/{epochs}  loss {curve[-1]['loss']:.4f}  train {curve[-1]['train_acc']:.2f}  "
+            f"val {val:.2f}  ({time.time() - t0:.0f}s)")
+        if val > best["val"]:
+            best = dict(val=val, epoch=ep + 1, state={k: v.detach().clone() for k, v in model.state_dict().items()})
+    return dict(best=best, curve=curve)
+
+
+def _thresholds(model) -> list:
+    return [threshold_of(m) for m in model.body if threshold_of(m) is not None and not isinstance(m, TiedQATConv2d)]
+
+
+def snn_accuracy(model, mode, arch, a, loader, device) -> float:
+    """Converted SNN at horizon T on the tied float weights; QCFSActQ models are staged into the IF shell first."""
+    from qcfs_snn_pipeline import align_matched_checkpoint_into_if, canonical_snn_from_if_model
+    from sj_compat import eval_snn_sj
+    m = model
+    if mode == "matched":
+        m = build_qcfs_equiv_model(arch, "if", L=a.L, k=a.k, theta_ints=model.speck_kwargs["theta_ints"])
+        align_matched_checkpoint_into_if(model.cpu(), m)
+    snn = canonical_snn_from_if_model(m.cpu().eval(), device, arch=arch)
+    accs = eval_snn_sj(loader, snn, device, sim_len=a.snn_T)
+    return round(float(accs[-1]) * 100, 4)
+
+
+def run(argv=None, loaders=None, log=print) -> dict:
+    a = parse(argv)
+    _seed(a.seed, a.det)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if loaders is None:
+        from sweep_cifar10 import get_speck_cifar10_loaders
+        g = torch.Generator().manual_seed(a.seed)
+        tr, va, te = get_speck_cifar10_loaders(a.k, a.batch_size, a.workers, g,
+                                               Path(a.data_root) if a.data_root else None)
+        loaders = dict(train=tr, val=va, test=te)
+    tag = f"{a.arch}_{a.mode}_L{a.L}_k{a.k}_s{a.seed}_{a.stage}"
+    out_dir = Path(a.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    model = build_qcfs_equiv_model(a.arch, a.mode, L=a.L, num_classes=10, k=a.k, norm=True)
+    rec = dict(tag=tag, stage=a.stage, args=vars(a), device=str(device), torch=torch.__version__)
+
+    if a.stage == "float":
+        init_weights_fixed(model, seed=a.seed)
+        set_quantize(model, False)
+        x0, _ = next(iter(loaders["train"]))
+        rec["thresholds_init"] = calibrate_thresholds(model, x0)
+        model.to(device)
+    else:
+        ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
+        model.load_state_dict(ck["state_dict"])
+        fold_norms(model)
+        rec["theta_ints"] = choose_theta_ints(model, q=a.theta_quantile, cap=a.theta_cap)
+        set_quantize(model, True)
+        model.to(device)
+        rec["init_from"] = str(a.init_from)
+        rec["val_acc_before_qat"] = accuracy(model, loaders["val"], device)
+        log(f"[{tag}] theta_ints {rec['theta_ints']}  val before fine-tuning {rec['val_acc_before_qat']:.2f}")
+        start = {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+    log(f"[{tag}] {a.epochs} epochs at lr {a.lr} on {device}")
+    res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log)
+    best = res["best"]
+    if a.stage == "qat" and best["val"] < rec["val_acc_before_qat"]:
+        best = dict(val=rec["val_acc_before_qat"], epoch=0, state=start)
+    model.load_state_dict(best["state"])
+    rec.update(best_val_acc=best["val"], best_epoch=best["epoch"], curve=res["curve"],
+               test_acc=accuracy(model, loaders["test"], device), thresholds=_thresholds(model))
+    if a.stage == "qat":
+        rec["occupancy"] = integer_occupancy(model)
+        if a.snn_T:
+            rec["test_snn_acc"] = snn_accuracy(model, a.mode, a.arch, a, loaders["test"], device)
+    rec["elapsed_s"] = round(time.time() - t0, 1)
+    ckpt = out_dir / f"{tag}.pth"
+    torch.save(dict(state_dict=model.state_dict(), record={k: v for k, v in rec.items() if k != "curve"}), ckpt)
+    rec["ckpt"] = str(ckpt)
+    (out_dir / f"{tag}.json").write_text(json.dumps(rec, indent=1))
+    log(f"[{tag}] best val {rec['best_val_acc']:.2f} (epoch {rec['best_epoch']}), test {rec['test_acc']:.2f}"
+        + (f", SNN T={a.snn_T} {rec['test_snn_acc']:.2f}" if "test_snn_acc" in rec else "") + f" -> {ckpt}")
+    return rec
+
+
+if __name__ == "__main__":
+    run()

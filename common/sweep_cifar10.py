@@ -75,3 +75,45 @@ def get_sweep_cifar10_loaders(
         pin_memory=pin,
     )
     return train_loader, test_loader
+
+
+def get_speck_cifar10_loaders(
+    k: int,
+    batch_size: int,
+    workers: int,
+    generator: torch.Generator,
+    data_root: Path | None = None,
+):
+    """Loaders for the Speck networks: k-bit pixels with no mean subtraction, and a validation split.
+
+    Augmentation as in get_sweep_cifar10_loaders (crop, flip, CIFAR10Policy, Cutout), with Normalize replaced by
+    PixelQuantize(k) applied after augmentation. Training uses the 45,000 images outside the fixed val5000 subset;
+    validation uses val5000 with the test transform; the test loader is the full test set.
+    Returns (train, val, test).
+    """
+    sys.path.insert(0, str(REPO_ROOT / "QCFS"))
+    from Preprocess.augment import CIFAR10Policy, Cutout  # noqa: E402
+    from input_quant import PixelQuantize
+    from subsets import load_subset
+
+    root = (data_root if data_root is not None else default_cifar10_root()).expanduser()
+    train_tf = transforms.Compose([
+        transforms.RandomCrop(32, padding=4),
+        transforms.RandomHorizontalFlip(),
+        CIFAR10Policy(),
+        transforms.ToTensor(),
+        PixelQuantize(k),
+        Cutout(n_holes=1, length=16),
+    ])
+    test_tf = transforms.Compose([transforms.ToTensor(), PixelQuantize(k)])
+    val_idx = load_subset("val5000")
+    keep = sorted(set(range(50000)) - set(val_idx))
+    train_ds = torch.utils.data.Subset(datasets.CIFAR10(root, train=True, download=True, transform=train_tf), keep)
+    val_ds = torch.utils.data.Subset(datasets.CIFAR10(root, train=True, download=True, transform=test_tf), val_idx)
+    test_ds = datasets.CIFAR10(root, train=False, download=True, transform=test_tf)
+    pin = torch.cuda.is_available()
+    train = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=workers, generator=generator,
+                       pin_memory=pin)
+    val = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=workers, pin_memory=pin)
+    test = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=workers, pin_memory=pin)
+    return train, val, test

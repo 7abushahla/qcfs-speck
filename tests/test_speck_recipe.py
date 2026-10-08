@@ -1,0 +1,160 @@
+"""The two-stage Speck QAT recipe: scale-only batch norm in the float stage, folding it into the weights, choosing each
+layer's integer threshold from the weights (the ai8x output-shift rule transposed), and the QAT stage on top."""
+import sys
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+
+ROOT = Path(__file__).resolve().parents[1]
+for p in ("QCFS", "QCFSActQ", "common"):
+    sys.path.insert(0, str(ROOT / p))
+from Models import init_weights_fixed  # noqa: E402
+from Models.speck import (  # noqa: E402
+    ScaleNorm2d, TiedQATConv2d, calibrate_thresholds, choose_theta_ints, fold_norms, integer_occupancy,
+    set_quantize,
+)
+from qcfs_equiv_models import build_qcfs_equiv_model  # noqa: E402
+
+
+def _float_net(mode="if", L=15, seed=42):
+    net = build_qcfs_equiv_model("vgg8_speck", mode, L=L, num_classes=10, k=4, norm=True)
+    init_weights_fixed(net, seed=seed)
+    set_quantize(net, False)
+    return net
+
+
+def _warm_stats(net, x, n=3):
+    net.train()
+    with torch.no_grad():
+        for _ in range(n):
+            net(x)
+    net.eval()
+
+
+# ----------------------------------------------------------------------------- scale-only batch norm
+def test_scale_norm_has_no_shift():
+    sn = ScaleNorm2d(4)
+    x = torch.rand(8, 4, 5, 5) + 2.0  # strictly positive input stays strictly positive: no mean is subtracted
+    y = sn(x)
+    assert float(y.min()) > 0
+    assert torch.allclose(y.pow(2).mean((0, 2, 3)), torch.ones(4), atol=1e-3)  # unit RMS per channel in training
+    assert not any("bias" in n for n, _ in sn.named_parameters())
+
+
+def test_scale_norm_eval_uses_running_mean_square():
+    sn = ScaleNorm2d(2, momentum=1.0)
+    x = torch.rand(4, 2, 3, 3)
+    sn(x)
+    sn.eval()
+    expect = x / torch.sqrt(x.pow(2).mean((0, 2, 3)) + sn.eps).view(1, -1, 1, 1)
+    assert torch.allclose(sn(x), expect, atol=1e-6)
+
+
+# ----------------------------------------------------------------------------- folding
+def test_norm_slots_keep_state_dict_keys_aligned():
+    with_norm = build_qcfs_equiv_model("vgg8_speck", "if", L=15, k=4, norm=True)
+    without = build_qcfs_equiv_model("vgg8_speck", "if", L=15, k=4, norm=False)
+    assert set(with_norm.state_dict()) > set(without.state_dict())   # the norm adds gamma and running_ms
+    folded = fold_norms(with_norm)
+    assert set(folded.state_dict()) == set(without.state_dict())
+
+
+def test_fold_preserves_the_function():
+    torch.manual_seed(0)
+    net = _float_net()
+    x = torch.rand(16, 3, 32, 32)
+    calibrate_thresholds(net, x)
+    _warm_stats(net, x)
+    with torch.no_grad():
+        before = net(x)
+        fold_norms(net)
+        after = net(x)
+    assert not any(isinstance(m, ScaleNorm2d) for m in net.modules())
+    # folding changes float rounding, which can flip an output across one level boundary, never more
+    assert float((before != after).float().mean()) < 0.01
+
+
+# ----------------------------------------------------------------------------- integer thresholds from the weights
+def test_theta_from_weights_fills_the_integer_range():
+    torch.manual_seed(0)
+    net = _float_net()
+    x = torch.rand(16, 3, 32, 32)
+    calibrate_thresholds(net, x)
+    _warm_stats(net, x)
+    fold_norms(net)
+    thetas = choose_theta_ints(net, q=0.99)
+    convs = [m for m in net.modules() if isinstance(m, TiedQATConv2d)]
+    assert thetas == [c.theta_int for c in convs]
+    assert all(t >= 2 and t % 2 == 0 for t in thetas)
+    occ = integer_occupancy(net)
+    for row, c in zip(occ, convs):
+        assert row["max_abs"] <= c.max_int
+        assert row["nonzero"] > 0.5, row          # no dead layer: the failure of the fixed theta_int = 16
+        assert row["q99_abs"] >= 0.7 * c.max_int, row
+
+
+def test_theta_cap_and_floor():
+    torch.manual_seed(0)
+    net = _float_net()
+    x = torch.rand(8, 3, 32, 32)
+    calibrate_thresholds(net, x)
+    _warm_stats(net, x)
+    fold_norms(net)
+    thetas = choose_theta_ints(net, q=0.99, cap=8)
+    assert all(2 <= t <= 8 and t % 2 == 0 for t in thetas)
+
+
+def test_calibration_keeps_the_quantize_switch():
+    net = _float_net()
+    calibrate_thresholds(net, torch.rand(4, 3, 32, 32))
+    assert not any(m.quantize for m in net.modules() if isinstance(m, TiedQATConv2d))
+
+
+def test_paired_realizations_identical_through_the_recipe():
+    x = torch.rand(8, 3, 32, 32)
+    y = torch.randint(0, 10, (8,))
+    out = []
+    for mode in ("if", "matched"):
+        torch.manual_seed(0)
+        net = _float_net(mode)
+        calibrate_thresholds(net, x)
+        _warm_stats(net, x)
+        fold_norms(net)
+        th = choose_theta_ints(net, q=0.99)
+        set_quantize(net, True)
+        net.train()
+        o = net(x)
+        nn.functional.cross_entropy(o, y).backward()
+        out.append((th, o.detach(), [p.grad.clone() for p in net.parameters()]))
+    assert out[0][0] == out[1][0]
+    assert torch.equal(out[0][1], out[1][1])
+    assert all(torch.equal(a, b) for a, b in zip(out[0][2], out[1][2]))
+
+
+# ----------------------------------------------------------------------------- the runner, both stages
+def test_two_stage_runner_smoke(tmp_path=None):
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    g = torch.Generator().manual_seed(0)
+    data = [(torch.rand(8, 3, 32, 32, generator=g), torch.randint(0, 10, (8,), generator=g)) for _ in range(3)]
+    loaders = dict(train=data, val=data[:1], test=data[:1])
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--mode", "if", "--L", "3", "--seed", "42", "--stage", "float",
+                 "--epochs", "1", "--out-dir", d], loaders=loaders)
+        assert f["stage"] == "float" and Path(f["ckpt"]).exists()
+        q = run(["--arch", "vgg8_speck", "--mode", "if", "--L", "3", "--seed", "42", "--stage", "qat",
+                 "--epochs", "1", "--init-from", f["ckpt"], "--out-dir", d, "--snn-T", "3"], loaders=loaders)
+        assert q["stage"] == "qat" and len(q["theta_ints"]) == 8 and "val_acc_before_qat" in q
+        assert all(t % 2 == 0 for t in q["theta_ints"]) and "test_snn_acc" in q
+        state = torch.load(q["ckpt"], map_location="cpu", weights_only=False)["state_dict"]
+        shell = build_qcfs_equiv_model("vgg8_speck", "if", L=3, k=4, theta_ints=q["theta_ints"])
+        shell.load_state_dict(state)  # the QAT checkpoint loads into the deployable, norm-free network
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print(f"PASS {name}")

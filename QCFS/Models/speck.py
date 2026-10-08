@@ -12,7 +12,15 @@ integer times one input count the next threshold is exactly theta_int, so the tr
 integers without a further rounding step. The scale is recomputed from the current thresholds at every forward
 pass and is not differentiated; the rounding uses the straight-through estimator.
 
-No batch norm and no biases anywhere: a running mean or a bias is a constant input the chip cannot carry.
+No biases and no batch-norm shift anywhere: a running mean or a bias is a constant input the token method cannot
+align with time-steps. Training uses two stages:
+
+  float stage  QCFS activations, unquantized weights, a scale-only batch norm (ScaleNorm2d, per-channel RMS, no mean,
+               no bias) after every convolution; trained to near convergence.
+  QAT stage    load the float checkpoint, fold each ScaleNorm2d into the preceding weights (fold_norms), choose each
+               layer's even integer threshold from its weights so they fill the integer range (choose_theta_ints, the
+               counterpart of ai8x's output shift chosen from a weight quantile), switch the tied quantizer on
+               (set_quantize) and fine-tune.
 """
 from __future__ import annotations
 
@@ -153,6 +161,7 @@ def calibrate_thresholds(model: nn.Module, x: torch.Tensor, q: float = 0.99, swe
     model.eval()
     convs = [m for m in model.body if isinstance(m, TiedQATConv2d)]
     acts = _activations(model)
+    saved = [c.quantize for c in convs]
     try:
         for c in convs:
             c.quantize = False
@@ -161,8 +170,11 @@ def calibrate_thresholds(model: nn.Module, x: torch.Tensor, q: float = 0.99, swe
             if th is not None:
                 _set_threshold(a, th)
     finally:
-        for c in convs:
-            c.quantize = True
+        for c, on in zip(convs, saved):
+            c.quantize = on
+    if not any(saved):  # float stage: the unquantized pass is the whole calibration
+        model.train(was_training)
+        return [threshold_of(a) for a in acts]
     for a in acts:
         for _ in range(sweeps):
             th = _input_quantile(model, a, x, q, max_samples)
@@ -173,12 +185,97 @@ def calibrate_thresholds(model: nn.Module, x: torch.Tensor, q: float = 0.99, swe
     return [threshold_of(a) for a in acts]
 
 
+class ScaleNorm2d(nn.Module):
+    """Batch norm without its mean and bias: y = x * gamma_c / sqrt(E[x^2]_c + eps), per channel.
+
+    Training normalizes with the batch mean square and updates a running mean square; evaluation uses the running
+    value. With no shift, the layer is a per-channel scale that folds exactly into the preceding weights
+    (fold_norms), after which the per-tensor quantizer sees only folded weights.
+    """
+
+    def __init__(self, channels: int, eps: float = 1e-5, momentum: float = 0.1):
+        super().__init__()
+        self.eps, self.momentum = eps, momentum
+        self.gamma = nn.Parameter(torch.ones(channels))
+        self.register_buffer("running_ms", torch.ones(channels))
+
+    def forward(self, x):
+        if self.training:
+            ms = x.pow(2).mean(dim=(0, 2, 3))
+            with torch.no_grad():
+                self.running_ms.mul_(1 - self.momentum).add_(self.momentum * ms.detach())
+        else:
+            ms = self.running_ms
+        return x * (self.gamma / torch.sqrt(ms + self.eps)).view(1, -1, 1, 1)
+
+    def factor(self) -> torch.Tensor:
+        return (self.gamma / torch.sqrt(self.running_ms + self.eps)).detach()
+
+
+def set_quantize(model: nn.Module, on: bool) -> None:
+    for m in model.modules():
+        if isinstance(m, TiedQATConv2d):
+            m.quantize = on
+
+
+@torch.no_grad()
+def fold_norms(model: nn.Module) -> nn.Module:
+    """Fold every ScaleNorm2d into the preceding TiedQATConv2d (running statistics) and leave an Identity in its slot,
+    so the state-dict keys match the norm-free deployable network."""
+    body = model.body
+    for i in range(len(body) - 1):
+        if isinstance(body[i], TiedQATConv2d) and isinstance(body[i + 1], ScaleNorm2d):
+            f = body[i + 1].factor().to(body[i].weight.device)
+            body[i].weight.mul_(f.view(-1, 1, 1, 1))
+            body[i + 1] = nn.Identity()
+    return model
+
+
+@torch.no_grad()
+def choose_theta_ints(model: nn.Module, q: float = 0.99, cap: int | None = None) -> list:
+    """Choose each layer's even integer threshold from its weights, the counterpart of ai8x's output shift.
+
+    The integer kernel is K = W * theta_int / (lambda^l / u_in^l), so theta_int = max_int * (lambda^l / u_in^l) / w_q
+    puts the q-quantile w_q of |W| at max_int: the weights fill the integer range and the top (1 - q) are clipped.
+    The value is floored to an even integer, at least 2 and at most `cap`. The token budget (offset at most 127) is
+    checked after calibration, which may lower the cap. Returns the list and writes it into the layers.
+    """
+    set_tied_units(model)
+    thetas = []
+    for conv in (m for m in model.body if isinstance(m, TiedQATConv2d)):
+        unit_threshold = conv.thresh_out / conv.unit_in          # real weight that reaches the threshold per count
+        w_q = float(torch.quantile(conv.weight.detach().abs().flatten().float(), q))
+        theta = conv.max_int * unit_threshold / max(w_q, 1e-12)
+        theta = int(theta // 2 * 2)
+        theta = max(2, theta if cap is None else min(theta, int(cap) // 2 * 2))
+        conv.theta_int = theta
+        thetas.append(theta)
+    for spec, t in zip(model._specs, thetas):
+        spec["theta_int"] = t
+    model.speck_kwargs["theta_ints"] = list(thetas)
+    return thetas
+
+
+@torch.no_grad()
+def integer_occupancy(model: nn.Module) -> list:
+    """Per layer: fraction of nonzero integer weights, largest magnitude, 99th-percentile magnitude, levels used."""
+    set_tied_units(model)
+    rows = []
+    for conv in (m for m in model.body if isinstance(m, TiedQATConv2d)):
+        K = conv.integer_weights()
+        a = K.abs().float().flatten()
+        rows.append(dict(theta_int=conv.theta_int, max_int=conv.max_int, nonzero=float((K != 0).float().mean()),
+                         max_abs=int(a.max()), q99_abs=float(torch.quantile(a, 0.99)),
+                         levels_used=int(torch.unique(K).numel())))
+    return rows
+
+
 class SpeckVGG(nn.Module):
     """TiedQATConv2d -> activation (-> dropout) (-> AvgPool2d) repeated; the classifier layers are convolutions
     whose kernel covers the remaining map, followed by an activation, so every layer maps to one Speck core."""
 
     def __init__(self, cfg, hidden, num_classes=10, L=15, k=4, theta_ints=None, dropout=0.0, make_act=None,
-                 thresh=8.0):
+                 thresh=8.0, norm=False):
         super().__init__()
         make_act = make_act or (lambda L, thresh: IF(L=L, thresh=thresh))
         n_layers = sum(c != "P" for c in cfg) + len(hidden) + 1
@@ -194,7 +291,9 @@ class SpeckVGG(nn.Module):
             nonlocal cin, i
             conv = TiedQATConv2d(cin, cout, ksize, padding=pad, bias=False, theta_int=theta_ints[i],
                                  max_int=first_max if i == 0 else 127)
-            mods.extend([conv, make_act(L, thresh)])
+            # the slot after every convolution holds ScaleNorm2d (float stage) or Identity (folded / deployable),
+            # so the state-dict keys of both forms coincide apart from the norm's own entries
+            mods.extend([conv, ScaleNorm2d(cout) if norm else nn.Identity(), make_act(L, thresh)])
             if dropout and not last:
                 mods.append(nn.Dropout(dropout))
             specs.append(dict(name=name, cin=cin, cout=cout, k=ksize, stride=1, pad=pad, in_hw=hw, out_hw=out_hw,
@@ -237,13 +336,13 @@ VGG8_HIDDEN = [32]
 VGG16_CFG = [64, 64, "P", 128, 128, "P", 256, 256, 256, "P", 512, 512, 512, "P", 512, 512, 512, "P"]
 
 
-def vgg8_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.0):
+def vgg8_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.0, norm=False):
     """VGG-8: six 3x3 convolutions in three pooled pairs (16, 32, 64 channels), FC 1 as a 4x4 kernel to 32, FC 2 to
     the classes. Widths trimmed to Speck's per-core memory; topology of the VGG family."""
-    return SpeckVGG(VGG8_CFG, VGG8_HIDDEN, num_classes, L, k, theta_ints, dropout, make_act, thresh)
+    return SpeckVGG(VGG8_CFG, VGG8_HIDDEN, num_classes, L, k, theta_ints, dropout, make_act, thresh, norm)
 
 
-def vgg16_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.1):
+def vgg16_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.1, norm=False):
     """VGG-16 for Specksim: the thirteen 3x3 convolutions at torchvision widths with average pooling, and one
     classifier layer on the 1x1 map, no batch norm, no biases."""
-    return SpeckVGG(VGG16_CFG, [], num_classes, L, k, theta_ints, dropout, make_act, thresh)
+    return SpeckVGG(VGG16_CFG, [], num_classes, L, k, theta_ints, dropout, make_act, thresh, norm)

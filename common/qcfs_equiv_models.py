@@ -70,6 +70,7 @@ def build_qcfs_equiv_model(
     k: int = 4,
     theta_ints=None,
     dropout: float | None = None,
+    norm: bool = False,
 ):
     """
     Build one CIFAR model: QCFS IF path or Matched QAT path.
@@ -88,9 +89,9 @@ def build_qcfs_equiv_model(
         Matched-only ablation: use ``torch_round_ste(x·L)/L`` (torch.round
         banker's rounding STE) instead of the default ``floor_ste(x·L+0.5)/L``.
         Ignored for ``mode="if"``.  Enable via ``--round`` in sweep_seeds.py.
-    k, theta_ints, dropout
+    k, theta_ints, dropout, norm
         Speck networks only: pixel bit width, one even integer threshold per layer, dropout after the hidden
-        activations (default 0 for VGG-8, 0.1 for VGG-16).
+        activations (default 0 for VGG-8, 0.1 for VGG-16), and the float-stage scale-only batch norm.
     """
     _ensure_qcfs_path()
     if arch in SPECK_ARCHS:
@@ -110,7 +111,7 @@ def build_qcfs_equiv_model(
         else:
             raise ValueError(f"Unsupported mode={mode!r}")
         builder = speck.vgg8_speck if arch == "vgg8_speck" else speck.vgg16_speck
-        extra = {} if dropout is None else dict(dropout=dropout)
+        extra = dict(norm=norm) if dropout is None else dict(dropout=dropout, norm=norm)
         return builder(num_classes=num_classes, L=L, k=k, theta_ints=theta_ints, make_act=make_act,
                        thresh=thresh, **extra)
     if arch == "compact" and mode == "if":
