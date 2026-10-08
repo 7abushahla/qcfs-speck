@@ -59,8 +59,9 @@ def parse(argv=None):
     ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--det", action="store_true", help="cudnn deterministic")
-    ap.add_argument("--theta-quantile", type=float, default=0.95,
-                    help="qat: |W| quantile placed at max_int (shift_quantile of the IoT-J ai8x policy)")
+    ap.add_argument("--theta-quantile", type=float, default=1.0,
+                    help="qat: |W| quantile placed at max_int; 1.0 = max|W|, no clipping (Jacob et al. 2018, the "
+                         "ai8x default). Lower values clip the top weights and were found harmful (handoff, Section 4)")
     ap.add_argument("--fixed-theta", action="store_true",
                     help="qat: choose theta_int once at the switch instead of at every forward pass (ai8x adapts)")
     ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")

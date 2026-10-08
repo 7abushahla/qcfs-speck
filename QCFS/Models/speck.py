@@ -248,12 +248,13 @@ def fold_norms(model: nn.Module) -> nn.Module:
 
 
 @torch.no_grad()
-def choose_theta_ints(model: nn.Module, q: float = 0.95, cap: int | None = None, adapt: bool = False) -> list:
+def choose_theta_ints(model: nn.Module, q: float = 1.0, cap: int | None = None, adapt: bool = False) -> list:
     """Choose each layer's even integer threshold from its weights, the counterpart of ai8x's output shift.
 
     The integer kernel is K = W * theta_int / (lambda^l / u_in^l), so theta_int = max_int * (lambda^l / u_in^l) / w_q
     puts the q-quantile w_q of |W| at max_int: the weights fill the integer range and the top (1 - q) are clipped
-    (q = 0.95 is shift_quantile of the IoT-J policy). The value is floored to an even integer, at least 2 and at most
+    (q = 1.0, the max, is Jacob et al.'s weight range and ai8x's default shift_quantile; clipping was found harmful).
+    The value is floored to an even integer, at least 2 and at most
     `cap`. With adapt=True the rule is re-applied at every training forward pass, as ai8x recomputes the output shift
     from the current weights; freeze_theta_ints fixes the values for export. The token budget (offset at most 127)
     is checked after calibration and may lower the cap. Returns the list and writes it into the layers.

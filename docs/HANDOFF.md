@@ -26,7 +26,7 @@ QAT is fine-tuning, in two runs.
 | Float stage with batch norm | QCFS activations, unquantized weights, `ScaleNorm2d` after every convolution (per-channel scale, no mean, no bias) | `--stage float` |
 | `fuse_bn_layers` at the switch | `fold_norms`: the scale folds into the weights; the checkpoint loads into the deployable norm-free network | `--stage qat --init-from ...` |
 | `pre_qat` activation thresholds | Not needed: QCFS learns λ in the float stage | |
-| `OutputShiftLimit`, recomputed every forward pass, `shift_quantile` 0.95 | `Θ^l` re-chosen from the current weights at every training step so the 0.95 quantile of \|W\| sits at `max_int`, frozen at export | `choose_theta_ints(adapt=True)`, `freeze_theta_ints` |
+| `OutputShiftLimit`, recomputed every forward pass, `shift_quantile` 1.0 (max\|w\|, Jacob et al.'s range) | `Θ^l` re-chosen from the current weights at every training step so the 0.95 quantile of \|W\| sits at `max_int`, frozen at export | `choose_theta_ints(adapt=True)`, `freeze_theta_ints` |
 | Wide (linear) last layer during training | Cross-entropy on the last layer's pre-activation (linear logits); the spiking readout is reported alongside | `--loss-on pre` (default) |
 | Validation split, best checkpoint | Fixed `val5000` split (`data/subsets/`), test set used once | |
 
@@ -89,7 +89,7 @@ Environment as in Section 3. On this laptop the shell exports a ROS `PYTHONPATH`
 | tied quantization, q = 0.99 | 31.06 | up to 12188 |
 | tied quantization, q = 1.0 | **38.66** | up to 3470 |
 
-The fold is exact; clipping the top 5% of |W| alone kills the network. ai8x probably gets away with 0.95 (to be checked, Section 6 step 1) because its shift is a power of two (`floor(log2(1/w_q))`), which leaves the quantile anywhere between half and all of the range, so far fewer weights clip; here `Θ^l` is an even integer and the quantile lands exactly on `max_int`. QAT with q = 1.0 (`results/train_smoke_q1/`): val 38.7 before fine-tuning, linear logits 60.6 after 5 epochs, spiking readout best 41.3 (epoch 1) and drifting down. On the spiking readout it looks worse than q = 0.95 while its logits are better: issue 1 (the readout threshold) swamps the comparison.
+The fold is exact; clipping the top 5% of |W| alone kills the network. **Correction (8 October, after reading the ai8x README and Jacob et al. 2018):** `shift_quantile` defaults to 1.0 in ai8x, and Jacob et al. use the full weight range [min w, max w]; the 0.95 came from the IoT-J policy, where it suited that data. Arfa et al. (NICE 2025) saw the same on SpiNNaker2: PTQ at the 100th percentile 94.0%, the 99th 91.1%, the 95th 78.9%. `--theta-quantile` now defaults to 1.0 and the clipping finding is closed. QAT with q = 1.0 (`results/train_smoke_q1/`): val 38.7 before fine-tuning, linear logits 60.6 after 5 epochs, spiking readout best 41.3 (epoch 1) and drifting down. On the spiking readout it looks worse than q = 0.95 while its logits are better: issue 1 (the readout threshold) swamps the comparison.
 
 **The real problem: the drive budget** (`python scripts/diag_qat_switch.py drive <qat.pth>`). The offset `B^l` of the arm-and-check tokens is set by the largest positive drive a neuron receives in one time-step, in integer units (`Speck/fixture_tokens.py:offsets`), and the synaptic regime needs `B^l <= 127`. The drive scales linearly with `Θ^l`. On the two QAT checkpoints, P_avg (inputs spread evenly over the L steps, optimistic) and P_up (every active input in the same step, an upper bound on `B^l`); the true `B^l` lies between:
 
@@ -116,7 +116,23 @@ Even optimistic and unclipped, layers 2, 4 and 6 are over 127; on the upper boun
 
 **Running when this was written:** the two 100-epoch float runs of Section 3 (runs 1 and 2), logs `logs/float100.log` and `logs/float100_bnref.log`, outputs in `results/train/`. They are needed whatever the QAT rule. The QAT run 3 waits for the recipe change.
 
-## 5. Known open issues
+## 5. The bias question, an A/B (8 October)
+
+The deployed networks are bias-free. That has to be measured, not asserted. Evidence gathered on 8 October:
+
+| Who | Bias in the SNN | Source |
+|---|---|---|
+| QCFS (Bu et al. 2022) | Yes in the code: conv bias and batch norm are kept and act as a constant current every step, T·b over the window; the paper's equations omit the term | paper App. A.1 and the thesis copy of the code |
+| Speck | Supported as a *linear* (additive) leak: one tick of the slow clock adds the per-feature bias register to every neuron of the layer; no multiplicative decay, the neuron stays IF. Default deployments are bias-free (tutorials train with `bias=False`; Specksim raises on biases) | manual 4.2.4.7 and 4.2.6; sinabs `specksim.py` |
+| Loihi | Native per-step bias; the LIF decay is a separate parameter set to zero for IF | Lava LIF; `Lava-thesis/QCFS_IF.md` |
+| Arfa et al., NICE 2025 (SpiNNaker2, NIR) | Dropped: "no biases ... without observing significant impact on performance", no number | Section III.A |
+
+Two actions.
+
+1. **A/B, float stage:** `bash scripts/ab_bias.sh` runs arm A (`--norm scale`, bias-free) against arm B (`--norm bn`, batch norm with mean and shift, which folds to a per-channel bias) for VGG-8 and VGG-16, three seeds, 100 epochs, and prints means and standard deviations. If the gap is within noise the paper keeps A and cites Arfa et al.; if not, the per-step bias goes on the chip (item 2) and its control cost is measured.
+2. **H7, the bias tick on the kit:** `Speck/.venv/bin/python Speck/h7_bias_tick.py` runs H2's layer with a per-feature bias register and one host-issued slow-clock tick per time-step, and compares spikes and states on every neuron and step with the QCFS reference with +b. Four checks: tick before the data, tick after the data (order invariance), no tick (the register alone does nothing), two ticks (equals 2b, so the bias is per tick and a free-running clock would deliver a rate). `h7_bias_tick.py software` runs the reference and the budget without the kit; `tests/test_bias_tick.py` covers it. If H7 is exact, a bias-carrying network is deployable under per-step control at one tick per step, with the positive bias counted in the budget and the register zeroed on waiting layers during completion.
+
+## 6. Known open issues
 
 1. **The readout threshold.** With the loss on the linear logits the last layer's λ gets no training signal, so the spiking readout lags the logits (20.5% against 26.2% in the CPU probe). It should be set from the logit distribution at the QAT switch; not implemented.
 2. **Weight resolution against the token budget.** Confirmed binding by the first GPU test (Section 4): with `Θ^l` chosen to fill the integer range, the per-step drive is 1.3 to 5 times the 127 budget even on the optimistic estimate. `Θ^l` has to come from the budget; a single `--theta-cap` is not enough because the needed cap differs per layer by two orders of magnitude.
@@ -124,10 +140,11 @@ Even optimistic and unclipped, layers 2, 4 and 6 are over 127; on the upper boun
 4. **Sweep generator.** `make_sweep.py` drives `sweep_seeds.py` only; `train_speck.py` is not wired into it yet.
 5. **Selection in the older sweeps.** `QCFS/sweep_seeds.py` and `QCFSActQ/sweep_seeds.py` keep the checkpoint with the best test accuracy. `train_speck.py` selects on validation; the identity results should note how their checkpoints were selected.
 
-## 6. Next steps
+## 7. Next steps
 
-1. Check the Section 4 analysis against ai8x (how `OutputShiftLimit` and `shift_quantile` actually clip; whether anything in ai8x bounds accumulator growth the way the token budget does here).
-2. Implement the budget-driven `Θ^l` (Section 4, items 1 to 4), then QAT run 3 from the 100-epoch float checkpoint; commit the JSONs.
-3. Readout threshold at the QAT switch (issue 1), then VGG-16 and the `matched` (QCFSActQ) pairs.
-4. Integer reference SNN and offset calibration: the trace bound replaces P_up.
-5. PTQ baseline row: the float checkpoint through sinabs `discretize=True` against the QAT stage, same network and seed.
+1. Done (8 October): ai8x and Jacob et al. use the full weight range (no clipping); nothing in ai8x bounds the accumulator (30-bit), so the token budget is the one constraint without precedent. HPTQ Table 11 shows per-tensor 8-bit weights cost VGG-16 0.1 points (and destroy MobileNets), a citation for the VGG topology.
+2. Run the bias A/B (Section 5) and H7 on the kit; commit the JSONs and the H7 results.
+3. Implement the budget-driven `Θ^l` (Section 4, items 1 to 4), then QAT run 3 from the 100-epoch float checkpoint; commit the JSONs.
+4. Readout threshold at the QAT switch (issue 1), then VGG-16 and the `matched` (QCFSActQ) pairs.
+5. Integer reference SNN and offset calibration: the trace bound replaces P_up.
+6. PTQ baseline row: the float checkpoint through sinabs `discretize=True` against the QAT stage, same network and seed.

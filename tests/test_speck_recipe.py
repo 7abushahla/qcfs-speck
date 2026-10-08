@@ -191,6 +191,13 @@ def test_qat_stage_refuses_a_batch_norm_checkpoint():
     raise AssertionError("QAT accepted a reference (bias-carrying) checkpoint")
 
 
+def test_theta_quantile_default_is_max():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import parse
+    a = parse(["--arch", "vgg8_speck", "--L", "3", "--stage", "float"])
+    assert a.theta_quantile == 1.0
+
+
 # ----------------------------------------------------------------------------- the runner, both stages
 def test_two_stage_runner_smoke(tmp_path=None):
     import tempfile
