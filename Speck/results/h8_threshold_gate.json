@@ -1,0 +1,113 @@
+{
+ "time": "2026-10-08T20:52:40",
+ "samna": "0.48.6.0",
+ "board": "SYNS91105080F6",
+ "registers": {
+  "threshold_high": [
+   1546,
+   1547
+  ]
+ },
+ "A_effect_and_states": {
+  "regs_at_start": {
+   "1546": 10,
+   "1547": 0
+  },
+  "regs_after_open": {
+   "1546": 255,
+   "1547": 127
+  },
+  "spikes_15_at_open": 0,
+  "state_after_15": 15,
+  "regs_after_close": {
+   "1546": 10,
+   "1547": 0
+  },
+  "raw_state_before_and_after_write_down": [
+   15,
+   15
+  ],
+  "spikes_touch_at_theta": 1,
+  "state_after_touch": 6,
+  "spikes_15_more_at_open": 0,
+  "state_end": 21,
+  "pass": true
+ },
+ "B_fifo_order": {
+  "spikes": 1,
+  "state": 21,
+  "pass": true
+ },
+ "C_tail": {
+  "spikes_before_any_later_event": 1,
+  "state_before": 6,
+  "spikes_on_later_event": 0,
+  "state_after": 7,
+  "late_spike": false,
+  "check_complete_without_later_event": true
+ },
+ "D_repeats": [
+  {
+   "n": 35,
+   "spikes": 1,
+   "state": 31,
+   "ok": true
+  },
+  {
+   "n": 14,
+   "spikes": 1,
+   "state": 10,
+   "ok": true
+  },
+  {
+   "n": 22,
+   "spikes": 1,
+   "state": 18,
+   "ok": true
+  },
+  {
+   "n": 32,
+   "spikes": 1,
+   "state": 28,
+   "ok": true
+  },
+  {
+   "n": 13,
+   "spikes": 1,
+   "state": 9,
+   "ok": true
+  },
+  {
+   "n": 23,
+   "spikes": 1,
+   "state": 19,
+   "ok": true
+  },
+  {
+   "n": 24,
+   "spikes": 1,
+   "state": 20,
+   "ok": true
+  },
+  {
+   "n": 19,
+   "spikes": 1,
+   "state": 15,
+   "ok": true
+  },
+  {
+   "n": 35,
+   "spikes": 1,
+   "state": 31,
+   "ok": true
+  },
+  {
+   "n": 20,
+   "spikes": 1,
+   "state": 16,
+   "ok": true
+  }
+ ],
+ "D_pass": true,
+ "verdict": "GATING EXECUTABLE: run-time threshold writes take effect, preserve states and order in the FIFO; the touch applies the neuron's pending update and tests it at theta, so the check needs no release"
+}

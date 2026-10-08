@@ -1,0 +1,55 @@
+{
+ "time": "2026-10-08T20:50:18",
+ "samna": "0.48.6.0",
+ "rows": {
+  "nothing": [
+   14,
+   14,
+   14
+  ],
+  "register write (threshold)": [
+   14,
+   14,
+   14
+  ],
+  "register read": [
+   14,
+   14,
+   14
+  ],
+  "neuron write, another neuron": [
+   14,
+   14,
+   14
+  ],
+  "neuron read, this neuron": [
+   14,
+   14,
+   14
+  ],
+  "data event, another neuron": [
+   14,
+   14,
+   14
+  ],
+  "zero-weight event, another neuron": [
+   14,
+   14,
+   14
+  ],
+  "zero-weight event, this neuron": [
+   15,
+   15,
+   15
+  ],
+  "data event (+1), this neuron": [
+   15,
+   15,
+   15
+  ],
+  "nothing, 3 s": [
+   14
+  ]
+ },
+ "reading": "an update stays pending on its neuron until that neuron's next update; register writes and reads, neuron reads and writes, and events on other neurons do not release it"
+}
