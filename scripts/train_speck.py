@@ -35,8 +35,8 @@ for _p in ("QCFS", "QCFSActQ", "common"):
 
 from Models import init_weights_fixed  # noqa: E402
 from Models.speck import (  # noqa: E402
-    calibrate_thresholds, choose_theta_ints, fold_norms, integer_occupancy, set_quantize, threshold_of,
-    TiedQATConv2d,
+    calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy, set_quantize,
+    threshold_of, TiedQATConv2d,
 )
 from qcfs_equiv_models import SPECK_ARCHS, build_qcfs_equiv_model  # noqa: E402
 
@@ -56,8 +56,17 @@ def parse(argv=None):
     ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--det", action="store_true", help="cudnn deterministic")
-    ap.add_argument("--theta-quantile", type=float, default=0.99, help="qat: |W| quantile placed at max_int")
+    ap.add_argument("--theta-quantile", type=float, default=0.95,
+                    help="qat: |W| quantile placed at max_int (shift_quantile of the IoT-J ai8x policy)")
+    ap.add_argument("--fixed-theta", action="store_true",
+                    help="qat: choose theta_int once at the switch instead of at every forward pass (ai8x adapts)")
     ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")
+    ap.add_argument("--loss-on", choices=("pre", "out"), default="pre",
+                    help="pre: cross-entropy on the last layer's pre-activation (linear logits, as the wide output of "
+                         "ai8x and the linear QCFS classifier); out: on the spiking readout itself")
+    ap.add_argument("--logit-scale", type=float, default=0.0,
+                    help="train on out * tau / lambda_last (the readout counts at temperature tau); 0 = raw output. "
+                         "Monotonic, so the argmax the chip reads out is unchanged")
     ap.add_argument("--max-steps-per-epoch", type=int, default=None, help="probe runs only")
     ap.add_argument("--snn-T", type=int, default=None, help="qat: SNN evaluation horizon (default L; 0 skips)")
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "results" / "train"))
@@ -84,6 +93,23 @@ def _seed(seed: int, det: bool) -> None:
 
 
 @torch.no_grad()
+def accuracy_linear(model, loader, device) -> float:
+    """Accuracy of argmax z, the last layer's pre-activation, against the readout accuracy of accuracy()."""
+    model.eval()
+    pre = LastPre(model)
+    hit = n = 0
+    try:
+        for x, y in loader:
+            x, y = x.to(device), y.to(device)
+            model(x)
+            hit += int((pre.logits().argmax(1) == y).sum())
+            n += len(y)
+    finally:
+        pre.h.remove()
+    return 100.0 * hit / max(n, 1)
+
+
+@torch.no_grad()
 def accuracy(model, loader, device) -> float:
     model.eval()
     hit = n = 0
@@ -94,11 +120,35 @@ def accuracy(model, loader, device) -> float:
     return 100.0 * hit / max(n, 1)
 
 
-def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=print) -> dict:
+def _logits(model, out, tau: float):
+    """The classifier output is spike-count-like, bounded by the last threshold; rescale it to [0, tau] for the loss."""
+    if not tau:
+        return out
+    return out * (tau / _thresholds(model)[-1])
+
+
+class LastPre:
+    """Captures the input of the final activation, the linear logits z; the readout counts are clip(round(z L/lambda))."""
+
+    def __init__(self, model):
+        acts = [m for m in model.body if threshold_of(m) is not None and not isinstance(m, TiedQATConv2d)]
+        self.z = None
+        self.h = acts[-1].register_forward_pre_hook(self._hook)
+
+    def _hook(self, _m, inp):
+        self.z = inp[0]
+
+    def logits(self):
+        return self.z.flatten(1)
+
+
+def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=print, tau: float = 0.0,
+                 loss_on: str = "pre") -> dict:
     opt = torch.optim.SGD(model.parameters(), lr=lr, momentum=0.9, weight_decay=wd)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(epochs, 1))
     best = dict(val=-1.0, epoch=-1, state=None)
     curve = []
+    pre = LastPre(model) if loss_on == "pre" else None
     for ep in range(epochs):
         model.train()
         t0, tot, hit, n, loss_sum = time.time(), 0, 0, 0, 0.0
@@ -107,7 +157,8 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
                 break
             x, y = x.to(device), y.to(device)
             out = model(x)
-            loss = nn.functional.cross_entropy(out, y)
+            logits = pre.logits() if pre is not None else _logits(model, out, tau)
+            loss = nn.functional.cross_entropy(logits, y)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
@@ -118,9 +169,12 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
             n += len(y)
         sched.step()
         val = accuracy(model, loaders["val"], device)
-        curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val))
+        val_lin = accuracy_linear(model, loaders["val"], device) if pre is not None else None
+        curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val,
+                          val_acc_linear=val_lin))
         log(f"  epoch {ep + 1}/{epochs}  loss {curve[-1]['loss']:.4f}  train {curve[-1]['train_acc']:.2f}  "
-            f"val {val:.2f}  ({time.time() - t0:.0f}s)")
+            f"val {val:.2f}" + (f" (linear logits {val_lin:.2f})" if val_lin is not None else "")
+            + f"  ({time.time() - t0:.0f}s)")
         if val > best["val"]:
             best = dict(val=val, epoch=ep + 1, state={k: v.detach().clone() for k, v in model.state_dict().items()})
     return dict(best=best, curve=curve)
@@ -170,20 +224,24 @@ def run(argv=None, loaders=None, log=print) -> dict:
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
         model.load_state_dict(ck["state_dict"])
         fold_norms(model)
-        rec["theta_ints"] = choose_theta_ints(model, q=a.theta_quantile, cap=a.theta_cap)
+        rec["theta_ints_at_switch"] = choose_theta_ints(model, q=a.theta_quantile, cap=a.theta_cap,
+                                                        adapt=not a.fixed_theta)
         set_quantize(model, True)
         model.to(device)
         rec["init_from"] = str(a.init_from)
         rec["val_acc_before_qat"] = accuracy(model, loaders["val"], device)
-        log(f"[{tag}] theta_ints {rec['theta_ints']}  val before fine-tuning {rec['val_acc_before_qat']:.2f}")
+        log(f"[{tag}] theta_ints {rec['theta_ints_at_switch']}  val before fine-tuning {rec['val_acc_before_qat']:.2f}")
         start = {k: v.detach().clone() for k, v in model.state_dict().items()}
 
     log(f"[{tag}] {a.epochs} epochs at lr {a.lr} on {device}")
-    res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log)
+    res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log, a.logit_scale,
+                       a.loss_on)
     best = res["best"]
     if a.stage == "qat" and best["val"] < rec["val_acc_before_qat"]:
         best = dict(val=rec["val_acc_before_qat"], epoch=0, state=start)
     model.load_state_dict(best["state"])
+    if a.stage == "qat":
+        rec["theta_ints"] = freeze_theta_ints(model)  # the loaded buffers hold the selected epoch's values
     rec.update(best_val_acc=best["val"], best_epoch=best["epoch"], curve=res["curve"],
                test_acc=accuracy(model, loaders["test"], device), thresholds=_thresholds(model))
     if a.stage == "qat":

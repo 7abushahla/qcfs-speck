@@ -19,8 +19,8 @@ align with time-steps. Training uses two stages:
                no bias) after every convolution; trained to near convergence.
   QAT stage    load the float checkpoint, fold each ScaleNorm2d into the preceding weights (fold_norms), choose each
                layer's even integer threshold from its weights so they fill the integer range (choose_theta_ints, the
-               counterpart of ai8x's output shift chosen from a weight quantile), switch the tied quantizer on
-               (set_quantize) and fine-tune.
+               counterpart of ai8x's output shift chosen from a weight quantile, re-applied at every training forward
+               pass as ai8x does), switch the tied quantizer on (set_quantize), fine-tune, then freeze_theta_ints.
 """
 from __future__ import annotations
 
@@ -65,7 +65,8 @@ class TiedQATConv2d(nn.Conv2d):
         self.max_int = max_int
         self.unit_in = 1.0      # real value of one input count, set by set_tied_units
         self.thresh_out = 1.0   # threshold of the following activation, set by set_tied_units
-        self.quantize = True    # False only inside calibrate_thresholds' first pass
+        self.quantize = True    # False only in the float stage and inside calibrate_thresholds' first pass
+        self.adapt_q = None     # QAT: recompute theta_int from this |W| quantile at every training forward pass
 
     @property
     def theta_int(self) -> int:
@@ -90,6 +91,14 @@ class TiedQATConv2d(nn.Conv2d):
     def scale(self) -> float:
         return self.thresh_out / (self.theta_int * self.unit_in)
 
+    def theta_from_weights(self, q: float, cap: int | None = None) -> int:
+        """The even integer threshold that puts the q-quantile of |W| at max_int (ai8x's OutputShiftLimit, with the
+        power-of-two shift replaced by an even integer threshold)."""
+        w_q = float(torch.quantile(self.weight.detach().abs().flatten().float(), q))
+        theta = self.max_int * (self.thresh_out / self.unit_in) / max(w_q, 1e-12)
+        theta = int(theta // 2 * 2)
+        return max(2, theta if cap is None else min(theta, int(cap) // 2 * 2))
+
     def integer_weights(self) -> torch.Tensor:
         s = self.scale()
         return torch.round(self.weight.detach() / s).clamp(-self.max_int, self.max_int).long()
@@ -97,6 +106,8 @@ class TiedQATConv2d(nn.Conv2d):
     def forward(self, x):
         if not self.quantize:
             return self._conv_forward(x, self.weight, None)
+        if self.adapt_q is not None and self.training:
+            self.theta_int = self.theta_from_weights(self.adapt_q, getattr(self, "theta_cap", None))
         s = self.scale()
         w_q = round_pass((self.weight / s).clamp(-self.max_int, self.max_int)) * s
         return self._conv_forward(x, w_q, None)
@@ -159,6 +170,11 @@ def calibrate_thresholds(model: nn.Module, x: torch.Tensor, q: float = 0.99, swe
     """
     was_training = model.training
     model.eval()
+    # ScaleNorm2d must normalize with batch statistics here: its running mean square is still at its initial value,
+    # and with it the thresholds would be calibrated to an unnormalized, decaying signal
+    for m in model.modules():
+        if isinstance(m, ScaleNorm2d):
+            m.train()
     convs = [m for m in model.body if isinstance(m, TiedQATConv2d)]
     acts = _activations(model)
     saved = [c.quantize for c in convs]
@@ -232,27 +248,40 @@ def fold_norms(model: nn.Module) -> nn.Module:
 
 
 @torch.no_grad()
-def choose_theta_ints(model: nn.Module, q: float = 0.99, cap: int | None = None) -> list:
+def choose_theta_ints(model: nn.Module, q: float = 0.95, cap: int | None = None, adapt: bool = False) -> list:
     """Choose each layer's even integer threshold from its weights, the counterpart of ai8x's output shift.
 
     The integer kernel is K = W * theta_int / (lambda^l / u_in^l), so theta_int = max_int * (lambda^l / u_in^l) / w_q
-    puts the q-quantile w_q of |W| at max_int: the weights fill the integer range and the top (1 - q) are clipped.
-    The value is floored to an even integer, at least 2 and at most `cap`. The token budget (offset at most 127) is
-    checked after calibration, which may lower the cap. Returns the list and writes it into the layers.
+    puts the q-quantile w_q of |W| at max_int: the weights fill the integer range and the top (1 - q) are clipped
+    (q = 0.95 is shift_quantile of the IoT-J policy). The value is floored to an even integer, at least 2 and at most
+    `cap`. With adapt=True the rule is re-applied at every training forward pass, as ai8x recomputes the output shift
+    from the current weights; freeze_theta_ints fixes the values for export. The token budget (offset at most 127)
+    is checked after calibration and may lower the cap. Returns the list and writes it into the layers.
     """
     set_tied_units(model)
     thetas = []
     for conv in (m for m in model.body if isinstance(m, TiedQATConv2d)):
-        unit_threshold = conv.thresh_out / conv.unit_in          # real weight that reaches the threshold per count
-        w_q = float(torch.quantile(conv.weight.detach().abs().flatten().float(), q))
-        theta = conv.max_int * unit_threshold / max(w_q, 1e-12)
-        theta = int(theta // 2 * 2)
-        theta = max(2, theta if cap is None else min(theta, int(cap) // 2 * 2))
-        conv.theta_int = theta
-        thetas.append(theta)
+        conv.theta_int = conv.theta_from_weights(q, cap)
+        conv.adapt_q = q if adapt else None
+        conv.theta_cap = cap
+        thetas.append(conv.theta_int)
+    _record_thetas(model, thetas)
+    return thetas
+
+
+def _record_thetas(model, thetas) -> None:
     for spec, t in zip(model._specs, thetas):
         spec["theta_int"] = t
     model.speck_kwargs["theta_ints"] = list(thetas)
+
+
+def freeze_theta_ints(model: nn.Module) -> list:
+    """Stop adapting the integer thresholds and return them; they are the exported Theta^l."""
+    thetas = []
+    for conv in (m for m in model.body if isinstance(m, TiedQATConv2d)):
+        conv.adapt_q = None
+        thetas.append(conv.theta_int)
+    _record_thetas(model, thetas)
     return thetas
 
 

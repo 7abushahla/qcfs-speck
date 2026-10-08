@@ -94,6 +94,31 @@ def test_theta_from_weights_fills_the_integer_range():
         assert row["q99_abs"] >= 0.7 * c.max_int, row
 
 
+def test_theta_follows_the_weights_during_qat_and_freezes():
+    # ai8x recomputes the output shift from the current weights at every forward pass (OutputShiftLimit);
+    # the Speck counterpart recomputes theta_int, and freeze_theta_ints fixes it for export
+    from Models.speck import freeze_theta_ints
+    torch.manual_seed(0)
+    net = _float_net()
+    x = torch.rand(8, 3, 32, 32)
+    calibrate_thresholds(net, x)
+    _warm_stats(net, x)
+    fold_norms(net)
+    t0 = choose_theta_ints(net, q=0.95, adapt=True)
+    set_quantize(net, True)
+    conv = [m for m in net.modules() if isinstance(m, TiedQATConv2d)][2]
+    with torch.no_grad():
+        conv.weight.mul_(0.5)              # halving the weights doubles the threshold that puts them at max_int
+    net.train()
+    net(x)
+    assert abs(conv.theta_int - 2 * t0[2]) <= 2, (conv.theta_int, t0[2])
+    frozen = freeze_theta_ints(net)
+    with torch.no_grad():
+        conv.weight.mul_(0.5)
+    net(x)
+    assert conv.theta_int == frozen[2]
+
+
 def test_theta_cap_and_floor():
     torch.manual_seed(0)
     net = _float_net()
@@ -103,6 +128,15 @@ def test_theta_cap_and_floor():
     fold_norms(net)
     thetas = choose_theta_ints(net, q=0.99, cap=8)
     assert all(2 <= t <= 8 and t % 2 == 0 for t in thetas)
+
+
+def test_calibration_uses_batch_statistics_in_the_float_stage():
+    # regression: calibrating in eval mode used the untrained running statistics (all ones), so ScaleNorm2d did
+    # nothing, the thresholds decayed to ~1e-4 and the float network could not learn
+    torch.manual_seed(0)
+    net = _float_net()
+    th = calibrate_thresholds(net, torch.rand(16, 3, 32, 32))
+    assert min(th) > 0.3 and max(th) / min(th) < 20, th
 
 
 def test_calibration_keeps_the_quantize_switch():
