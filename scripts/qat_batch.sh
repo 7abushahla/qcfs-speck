@@ -38,6 +38,8 @@ import json, glob, sys
 print(f"{'tag':36} {'val before':>10} {'best val':>8} {'test':>6} {'SNN T=L':>8} {'theta_ints'}")
 for f in sorted(glob.glob(f"{sys.argv[1]}/*_qat*.json")):
     r = json.load(open(f))
+    if r.get("stage") != "qat":      # the re-cap records of scripts/recap.py share the directory
+        continue
     print(f"{r['tag']:36} {r['val_acc_before_qat']:10.2f} {r['best_val_acc']:8.2f} {r['test_acc']:6.2f} "
           f"{r.get('test_snn_acc', float('nan')):8.2f} {r['theta_ints']}")
 PY
