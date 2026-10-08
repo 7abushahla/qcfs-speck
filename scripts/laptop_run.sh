@@ -46,7 +46,8 @@ fi
 
 # ---------------------------------------------------------------- 3. H7
 echo "== 3. H7 bias tick, software reference and budget"
-"${SPECK_PY:-$TRAIN_PY}" Speck/h7_bias_tick.py software > logs/h7_software.json 2>&1 \
+H7_PY="$TRAIN_PY"; [[ -x "$SPECK_PY" ]] && H7_PY="$SPECK_PY"
+"$H7_PY" Speck/h7_bias_tick.py software > logs/h7_software.json 2>&1 \
     && echo "[ok] logs/h7_software.json" || { cat logs/h7_software.json; FAILED+=(h7-software); }
 if [[ -x "$SPECK_PY" ]]; then
     KIT=$("$SPECK_PY" -c "import samna; print(len(samna.device.get_unopened_devices()))" 2>/dev/null || echo 0)
