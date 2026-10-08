@@ -162,7 +162,7 @@ def test_qat_stage_takes_theta_from_the_budget_and_reports_the_mapping():
         assert q["theta_ints"] == q["theta_ints_at_switch"]              # fixed during fine-tuning
         assert "range_ok" in q
         m = mapping(Path(q["ckpt"]), cal, T=15, k=4)
-        assert m["theta_ints"] == q["theta_ints"] and len(m["layers"]) == 8 and "ladder" in m
+        assert m["theta_ints"] == q["theta_ints"] and len(m["layers"]) == 8 and "ladder" in m and "range_ok" in m
         assert [r["B"] for r in m["layers"]] == [r["B"] for r in q["calibration"]]   # the checkpoint reproduces it
         w = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
                  "--out-dir", d, "--snn-T", "0", "--theta-from", "weights"], loaders=loaders)
