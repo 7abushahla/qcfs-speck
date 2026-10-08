@@ -35,7 +35,7 @@ for _p in ("QCFS", "QCFSActQ", "common", "Speck"):
 
 from Models import init_weights_fixed  # noqa: E402
 from Models.speck import (  # noqa: E402
-    calibrate_readout, calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy,
+    calibrate_readout, calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy, set_relu,
     set_quantize, threshold_of, TiedQATConv2d,
 )
 from deploy.calibrate import calibrate, theta_from_budget  # noqa: E402
@@ -55,6 +55,10 @@ def parse(argv=None):
     ap.add_argument("--norm", choices=("scale", "bn"), default="scale",
                     help="float stage: scale = scale-only batch norm (the Speck recipe); bn = ordinary batch norm with "
                          "mean and bias, a reference that measures what the Speck constraint costs (no QAT stage)")
+    ap.add_argument("--act", choices=("qcfs", "relu"), default="qcfs",
+                    help="float stage: qcfs = the QCFS activation at L from the start (progressive order, the "
+                         "weights follow in the qat stage); relu = a plain float anchor, the ai8x order, with "
+                         "weight and activation quantization switched on together in the qat stage")
     ap.add_argument("--epochs", type=int, default=300)
     ap.add_argument("--lr", type=float, default=None, help="default 0.1 (float), 0.01 (qat)")
     ap.add_argument("--wd", type=float, default=5e-4)
@@ -91,6 +95,8 @@ def parse(argv=None):
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
         if ck.get("record", {}).get("args", {}).get("norm", "scale") == "bn":
             ap.error(f"{a.init_from} is a batch-norm reference checkpoint; its bias cannot be deployed on Speck")
+    if a.stage == "qat":
+        a.act = ck.get("record", {}).get("args", {}).get("act", "qcfs")     # the anchor decides the switch
     if a.lr is None:
         a.lr = 0.1 if a.stage == "float" else 0.01
     if a.snn_T is None:
@@ -253,7 +259,8 @@ def run(argv=None, loaders=None, log=print) -> dict:
     if a.stage == "qat" and "cal" not in loaders:
         from sweep_cifar10 import get_cal_images
         loaders["cal"] = get_cal_images(a.k, a.cal_n, Path(a.data_root) if a.data_root else None)
-    tag = f"{a.arch}_{a.mode}_L{a.L}_k{a.k}_s{a.seed}_{a.stage}" + ("_bnref" if a.norm == "bn" else "")
+    tag = (f"{a.arch}_{a.mode}_L{a.L}_k{a.k}_s{a.seed}_{a.stage}" + ("_bnref" if a.norm == "bn" else "")
+           + ("_relu" if a.act == "relu" else ""))
     out_dir = Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
@@ -264,11 +271,20 @@ def run(argv=None, loaders=None, log=print) -> dict:
         init_weights_fixed(model, seed=a.seed)
         set_quantize(model, False)
         x0, _ = next(iter(loaders["train"]))
-        rec["thresholds_init"] = calibrate_thresholds(model, x0)
+        if a.act == "relu":
+            set_relu(model, True)                      # no thresholds in play; they are set at the switch
+        else:
+            rec["thresholds_init"] = calibrate_thresholds(model, x0)
         model.to(device)
     else:
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
         model.load_state_dict(ck["state_dict"])
+        set_quantize(model, False)
+        if a.act == "relu":
+            # the ai8x order: the activation ranges come from the float anchor's activation statistics at the
+            # switch (calibration), then weights and activations are quantized together and lambda is learned
+            x0, _ = next(iter(loaders["train"]))
+            rec["thresholds_at_switch"] = calibrate_thresholds(model, x0)
         fold_norms(model)
         if a.theta_from == "budget":
             rec["theta_ints_at_switch"], report = theta_from_budget(model, loaders["cal"], T=a.L, k=a.k)

@@ -228,6 +228,25 @@ def test_theta_quantile_default_is_max():
 
 
 # ----------------------------------------------------------------------------- the runner, both stages
+def test_relu_anchor_then_joint_qat_smoke():
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    g = torch.Generator().manual_seed(0)
+    data = [(torch.rand(8, 3, 32, 32, generator=g), torch.randint(0, 10, (8,), generator=g)) for _ in range(3)]
+    cal = [torch.randint(0, 16, (3, 32, 32), generator=g) for _ in range(2)]
+    loaders = dict(train=data, val=data[:1], test=data[:1], cal=cal)
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "float", "--act", "relu", "--epochs", "1",
+                 "--out-dir", d], loaders=loaders)
+        assert f["tag"].endswith("_float_relu") and "thresholds_init" not in f
+        q = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
+                 "--out-dir", d, "--snn-T", "0", "--theta-from", "weights"], loaders=loaders)
+        assert q["args"]["act"] == "relu" and q["tag"].endswith("_qat_relu")
+        assert len(q["thresholds_at_switch"]) == 8 and all(t > 0 for t in q["thresholds_at_switch"])
+        assert len(q["theta_ints"]) == 8 and "val_acc_before_qat" in q
+
+
 def test_two_stage_runner_smoke(tmp_path=None):
     import tempfile
     sys.path.insert(0, str(ROOT / "scripts"))

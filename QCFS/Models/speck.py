@@ -252,6 +252,12 @@ class ScaleNorm2d(nn.Module):
         return (self.gamma / torch.sqrt(self.running_ms + self.eps)).detach()
 
 
+def set_relu(model: nn.Module, on: bool) -> None:
+    """Float anchor of the ai8x order: every activation acts as ReLU (no range, no grid) while on."""
+    for a in _activations(model):
+        a.relu = bool(on)
+
+
 def set_quantize(model: nn.Module, on: bool) -> None:
     for m in model.modules():
         if isinstance(m, TiedQATConv2d):

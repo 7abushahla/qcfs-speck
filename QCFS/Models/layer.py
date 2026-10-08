@@ -178,6 +178,8 @@ class IF(nn.Module):
                 spike_pot.append(spike)
             x = torch.stack(spike_pot, dim=0)
             x = self.merge(x)
+        elif getattr(self, "relu", False):      # float anchor of the ai8x order: no range, no grid
+            x = torch.relu(x)
         else:
             x = x / self.thresh
             x = torch.clamp(x, 0, 1)

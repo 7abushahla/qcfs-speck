@@ -119,6 +119,8 @@ class QCFSActQ(_ActQ):
     def forward(self, x):
         if self.alpha is None:
             return x
+        if getattr(self, "relu", False):        # float anchor of the ai8x order, as IF.relu
+            return torch.relu(x)
         x = x / self.alpha
         x = torch.clamp(x, 0, 1)
         if self.use_round:
