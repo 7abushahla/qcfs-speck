@@ -124,13 +124,15 @@ def theta_from_range(model, images, T, k=None, margin_frac=0.1, margin_min=2, ce
     Start from the weight-range thresholds (quantile 1.0, integers filling int8), run the integer reference, and where
     a layer's largest state plus one step's positive drive exceeds the ceiling (or its smallest state plus one step's
     negative drive goes below the floor) scale that layer's theta down by the ratio, with margin, rounding to an even
-    integer; the states are linear in theta, so one pass nearly lands and two more absorb the rounding. The layers
+    integer; the states are linear in theta, so one pass nearly lands and two more absorb the rounding (with
+    start_quantile=None the thresholds the model carries are the starting point, the re-cap after a fine-tune). The layers
     that are capped lose weight resolution in that ratio; the rest keep int8. Returns (thetas, report, capped) with
     capped the per-layer scale factor applied (1.0 where the weight-range theta fits)."""
     from Models.speck import choose_theta_ints, freeze_theta_ints
     from .layers import layers_from_model
     k = int(model.pixel_bits) if k is None else k
-    choose_theta_ints(model, q=start_quantile, adapt=False)
+    if start_quantile is not None:          # None: cap from the thresholds the model already carries (a re-cap)
+        choose_theta_ints(model, q=start_quantile, adapt=False)
     convs = _convs(model)
     theta0 = [c.theta_int for c in convs]
     report = None
