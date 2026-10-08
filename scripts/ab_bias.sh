@@ -6,15 +6,15 @@
 # step); Speck supports a bias only as a clocked linear leak and Specksim not at all; Arfa et al. (NICE 2025)
 # dropped biases on SpiNNaker2 "without observing significant impact" but gave no number. This measures it.
 #
-#   bash scripts/ab_bias.sh                      # VGG-8 and VGG-16, seeds 42 43 44, 100 epochs
-#   ARCHS=vgg8_speck SEEDS="42" EPOCHS=30 bash scripts/ab_bias.sh
+#   bash scripts/ab_bias.sh                      # VGG-8 and VGG-16, seeds 42 43 44, 20 epochs (cosine schedule over the run)
+#   ARCHS=vgg8_speck SEEDS="42" EPOCHS=10 bash scripts/ab_bias.sh   # quicker; EPOCHS=100 for the paper numbers
 # Outputs results/train/<arch>_if_L15_k4_s<seed>_float[_bnref].json; commit the JSONs.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export CIFAR10_ROOT="${CIFAR10_ROOT:-$PWD/data/cifar10}"
 ARCHS="${ARCHS:-vgg8_speck vgg16_speck}"
 SEEDS="${SEEDS:-42 43 44}"
-EPOCHS="${EPOCHS:-100}"
+EPOCHS="${EPOCHS:-20}"
 L="${L:-15}"
 WORKERS="${WORKERS:-4}"
 mkdir -p logs
