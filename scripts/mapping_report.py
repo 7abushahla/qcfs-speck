@@ -64,7 +64,8 @@ def main(argv=None):
           f"{'state_max':>9} {'state_min':>9} {'top':>7} {'bottom':>7} range")
     for r in out["layers"]:
         print(f"{r['layer']:8} {r['theta']:5d} {r['used_w_min']:5d} {r['used_w_max']:5d} {r.get('bias_max', 0):5d} "
-              f"{r.get('bias_frames', 0):6d} {r['state_max']:9d} {r['state_min']:9d} {r['top']:7d} {r['bottom']:7d} "
+              f"{r.get('bias_frames', 0):6d} {int(r['state_max']):9d} {int(r['state_min']):9d} {int(r['top']):7d} "
+              f"{int(r['bottom']):7d} "
               f"{'ok' if r['range_ok'] else 'OUT'}")
     print(f"range_ok {out['range_ok']} (int16, ceil {CEIL}, floor {FLOOR}); cap factors {out['theta_range_factor']}; "
           f"offset-rule record: feasible {out['feasible']}, ladder {out['ladder']} -> {a.out}")
