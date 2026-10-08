@@ -1,0 +1,26 @@
+{
+ "bound_no_bias": 53.0,
+ "bound_bias": 53.0,
+ "bound_two_ticks": 53.0,
+ "B": 100,
+ "spikes_no_bias": [
+  15,
+  15,
+  13,
+  14
+ ],
+ "spikes_bias": [
+  16,
+  17,
+  15,
+  19
+ ],
+ "spikes_two_ticks": [
+  18,
+  24,
+  21,
+  23
+ ],
+ "bias_changes_output": true,
+ "two_ticks_differ": true
+}
