@@ -1,0 +1,39 @@
+#!/bin/bash
+# The QAT stage from finished float checkpoints: VGG-8 and VGG-16, seeds 42 43 44, bias-free (arm A), thresholds from
+# the weight range (quantile 1.0, integers filling int8), 20 epochs by default.
+#   bash scripts/qat_batch.sh                                  # six runs
+#   ARCHS=vgg8_speck SEEDS="42" EPOCHS=5 bash scripts/qat_batch.sh
+# Outputs results/train/<arch>_if_L15_k4_s<seed>_qat.{json,pth}, logs/<tag>.log; skips runs whose JSON exists.
+set -u -o pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export CIFAR10_ROOT="${CIFAR10_ROOT:-$PWD/data/cifar10}"
+ARCHS="${ARCHS:-vgg8_speck vgg16_speck}"
+SEEDS="${SEEDS:-42 43 44}"
+EPOCHS="${EPOCHS:-20}"
+L="${L:-15}"
+WORKERS="${WORKERS:-4}"
+THETA_FROM="${THETA_FROM:-weights}"
+PY="${PY:-.venv-train/bin/python}"
+mkdir -p logs
+FAILED=0
+for arch in $ARCHS; do
+  for seed in $SEEDS; do
+    init="results/train/${arch}_if_L${L}_k4_s${seed}_float.pth"
+    tag="${arch}_if_L${L}_k4_s${seed}_qat"
+    [[ -f "$init" ]] || { echo "[FAIL] $tag: $init missing"; FAILED=1; continue; }
+    if [[ -f "results/train/${tag}.json" ]]; then echo "[skip] $tag"; continue; fi
+    echo "[run] $tag ($EPOCHS epochs, theta from $THETA_FROM)"
+    "$PY" scripts/train_speck.py --arch "$arch" --mode if --L "$L" --seed "$seed" --stage qat --init-from "$init" \
+      --epochs "$EPOCHS" --workers "$WORKERS" --theta-from "$THETA_FROM" 2>&1 | grep -v "SNN eval" | tee "logs/${tag}.log"
+    [[ -f "results/train/${tag}.json" ]] || { echo "[FAIL] $tag (no result written)"; FAILED=1; }
+  done
+done
+"$PY" - <<'PY'
+import json, glob
+print(f"{'tag':36} {'val before':>10} {'best val':>8} {'test':>6} {'SNN T=L':>8} {'theta_ints'}")
+for f in sorted(glob.glob("results/train/*_qat.json")):
+    r = json.load(open(f))
+    print(f"{r['tag']:36} {r['val_acc_before_qat']:10.2f} {r['best_val_acc']:8.2f} {r['test_acc']:6.2f} "
+          f"{r.get('test_snn_acc', float('nan')):8.2f} {r['theta_ints']}")
+PY
+[[ $FAILED -eq 0 ]]
