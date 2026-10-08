@@ -25,6 +25,10 @@ def _float_net(mode="if", L=15, seed=42):
 
 
 def _warm_stats(net, x, n=3):
+    # running statistics equal to the batch statistics, so eval mode matches train mode on this batch
+    for m in net.modules():
+        if isinstance(m, ScaleNorm2d):
+            m.momentum = 1.0
     net.train()
     with torch.no_grad():
         for _ in range(n):
@@ -189,6 +193,31 @@ def test_qat_stage_refuses_a_batch_norm_checkpoint():
         except SystemExit:
             return
     raise AssertionError("QAT accepted a reference (bias-carrying) checkpoint")
+
+
+def test_readout_calibration_removes_output_clipping():
+    # the loss is on the linear logits, so the last threshold gets no gradient; set it from the logits so the
+    # spiking readout's argmax agrees with the logit argmax except for genuine level ties
+    from Models.speck import calibrate_readout, threshold_of
+    torch.manual_seed(0)
+    net = _float_net(L=15)
+    x = torch.rand(32, 3, 32, 32)
+    calibrate_thresholds(net, x)
+    _warm_stats(net, x)
+    acts = [m for m in net.body if threshold_of(m) is not None and not isinstance(m, TiedQATConv2d)]
+    with torch.no_grad():
+        acts[-1].thresh.fill_(1e-3)          # far too small: every class clips to L, the argmax is a tie
+    lam = calibrate_readout(net, [(x, None)])
+    assert lam > 1e-3 and abs(threshold_of(acts[-1]) - lam) < 1e-9
+    pre = []
+    h = acts[-1].register_forward_pre_hook(lambda m, i: pre.append(i[0]))
+    net.eval()
+    out = net(x)
+    h.remove()
+    z = pre[0].flatten(1)
+    assert float(out.max()) <= lam + 1e-6
+    assert float((out == lam).float().sum(1).max()) < out.shape[1]   # no sample has every class at the top level
+    assert float((out.argmax(1) == z.argmax(1)).float().mean()) > 0.5
 
 
 def test_theta_quantile_default_is_max():

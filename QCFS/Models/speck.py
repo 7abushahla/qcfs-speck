@@ -201,6 +201,30 @@ def calibrate_thresholds(model: nn.Module, x: torch.Tensor, q: float = 0.99, swe
     return [threshold_of(a) for a in acts]
 
 
+@torch.no_grad()
+def calibrate_readout(model: nn.Module, batches, q: float = 1.0) -> float:
+    """Set the last activation's threshold to the q-quantile of the top logit over `batches`, so the spiking readout
+    clips at most the top class. The training loss is on the last layer's linear logits, so this threshold gets no
+    gradient; without calibration a stale value clips every class to L and the readout's argmax is a tie.
+    Returns the threshold."""
+    last = _activations(model)[-1]
+    dev = next(model.parameters()).device
+    was_training = model.training
+    model.eval()
+    tops = []
+    h = last.register_forward_pre_hook(lambda _m, inp: tops.append(inp[0].detach().flatten(1).max(1).values))
+    try:
+        for x, _ in batches:
+            model(x.to(dev))
+    finally:
+        h.remove()
+    t = torch.cat(tops).float()
+    lam = max(float(torch.quantile(t, q)), 1e-6)
+    _set_threshold(last, lam)
+    model.train(was_training)
+    return lam
+
+
 class ScaleNorm2d(nn.Module):
     """Batch norm without its mean and bias: y = x * gamma_c / sqrt(E[x^2]_c + eps), per channel.
 

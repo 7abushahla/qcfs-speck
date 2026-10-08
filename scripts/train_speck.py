@@ -35,8 +35,8 @@ for _p in ("QCFS", "QCFSActQ", "common"):
 
 from Models import init_weights_fixed  # noqa: E402
 from Models.speck import (  # noqa: E402
-    calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy, set_quantize,
-    threshold_of, TiedQATConv2d,
+    calibrate_readout, calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy,
+    set_quantize, threshold_of, TiedQATConv2d,
 )
 from qcfs_equiv_models import SPECK_ARCHS, build_qcfs_equiv_model  # noqa: E402
 
@@ -159,6 +159,7 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
     best = dict(val=-1.0, epoch=-1, state=None)
     curve = []
     pre = LastPre(model) if loss_on == "pre" else None
+    calib = _calib_batches(loaders["train"])
     for ep in range(epochs):
         model.train()
         t0, tot, hit, n, loss_sum = time.time(), 0, 0, 0, 0.0
@@ -178,16 +179,30 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
             hit += int((out.argmax(1) == y).sum())
             n += len(y)
         sched.step()
+        lam = calibrate_readout(model, calib)
         val = accuracy(model, loaders["val"], device)
         val_lin = accuracy_linear(model, loaders["val"], device) if pre is not None else None
         curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val,
-                          val_acc_linear=val_lin))
+                          val_acc_linear=val_lin, readout_threshold=lam))
         log(f"  epoch {ep + 1}/{epochs}  loss {curve[-1]['loss']:.4f}  train {curve[-1]['train_acc']:.2f}  "
             f"val {val:.2f}" + (f" (linear logits {val_lin:.2f})" if val_lin is not None else "")
             + f"  ({time.time() - t0:.0f}s)")
         if val > best["val"]:
             best = dict(val=val, epoch=ep + 1, state={k: v.detach().clone() for k, v in model.state_dict().items()})
     return dict(best=best, curve=curve)
+
+
+def _calib_batches(train_loader, n: int = 4) -> list:
+    """A few training batches, drawn once, for the readout threshold; the validation set is never used for it."""
+    it = iter(train_loader)
+    out = []
+    for _ in range(n):
+        try:
+            x, y = next(it)
+        except StopIteration:
+            break
+        out.append((x, y))
+    return out
 
 
 def _thresholds(model) -> list:
@@ -239,6 +254,7 @@ def run(argv=None, loaders=None, log=print) -> dict:
         set_quantize(model, True)
         model.to(device)
         rec["init_from"] = str(a.init_from)
+        rec["readout_threshold_at_switch"] = calibrate_readout(model, _calib_batches(loaders["train"]))
         rec["val_acc_before_qat"] = accuracy(model, loaders["val"], device)
         log(f"[{tag}] theta_ints {rec['theta_ints_at_switch']}  val before fine-tuning {rec['val_acc_before_qat']:.2f}")
         start = {k: v.detach().clone() for k, v in model.state_dict().items()}
