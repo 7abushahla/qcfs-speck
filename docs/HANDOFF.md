@@ -222,3 +222,18 @@ Route 1 of Section 8 rests on one chip fact, a run-time threshold write. Measure
 5. What the gating step looks like per layer and time-step: write Θ (two bytes, high byte first so the transient stays at or above Θ), one zero-weight lattice touch frame of (H_in/κ)² events, write 32767 (low byte first). With the threshold open, Assumption 3's saturation side stays as it was: a state reaching 32767 fires and resets, so v + P must stay below 32767, which the trained VGG-8 meets with about 2× headroom at the ai8x thresholds.
 
 Consequences. Assumption 2 and the 127 budget disappear, so Θ returns to the weight-range rule (quantile 1.0, integers filling int8) and the QAT stage of Section 4 can run as the ai8x recipe. The token document's execution model changes from arming to gating; the proof is the same induction with B = 0. Specksim parity holds: `sim.get_nth_spiking_layer(l).get_layer().set_spike_threshold(x)` switches the threshold between calls and keeps the states (15 events at 32767 give no spike and 15; the switch to 10 keeps 15; a zero-weight touch gives one spike and 5; back at 32767, 15 more give 20), so the simulator rung runs the same gating sequence, without the pending-update tail that the chip has and gating does not need. The bias enters as a synaptic frame (Section 5.2).
+
+## 10. State at the end of 8 October, and what comes next
+
+**Decided (Hamza, 8 October night).** Threshold gating is the execution model (Section 9); the deployed network carries its bias as a synaptic frame (Section 5.2); the QAT stage runs at 20 epochs from the 100-epoch float checkpoints until the mechanism is validated end to end; nothing at 100 epochs for now.
+
+**Written.** Token document revised (vault note 2026-09-30 06, Sections 5.1, 7.10 to 7.12, discussion and conclusion addenda; builds clean). Paper plan decision log (four rows, 8 October night) and implementation plan reconciliation rows 14 to 16. Manuscript Sections 4, 5.2, 5.3, the mapping results and Appendix B rewritten for gating (14 pages, builds clean). Memory updated.
+
+**Running / machines.** `scripts/qat_batch.sh` on the 3080 laptop (VGG-8 seeds 42 to 44 done: test 80.97, 78.61, 79.17; SNN at T = 15 79.80, 78.15, 78.22; VGG-16 seeds 42 to 44 in progress; `logs/qat_batch_nohup.log`). The ARIC 4090 (`ssh hamza@10.10.101.137`, `~/qcfs-speck`, `.venv-train` with cu128 torch 2.10.0, CIFAR-10 in place, 71 tests pass) is ready for the next batches; its disk is 98 percent full, so no large additions. The Speck2f kit is on the Mac; both Mac Speck envs drive it.
+
+**Next, in order.**
+1. M4 Specksim runner under gating (`set_spike_threshold` between calls, touch frames, the bias frame), validated on H2's layer against `Speck/h2_tokens_on_chip.py`'s reference, then a 32×32 multi-feature layer, then the three-core chain; the chip runner (register pair `1546 + 256l`, `1547 + 256l`; high byte first going down, low byte first going up; touch frame; no flush) validated on the same ladder. Gate G-B restated as saturation only.
+2. The bias path in `train_speck.py` (fold BN into a per-channel bias, quantize through the tied quantizer in accumulator units, int8 per frame or several frames) and the bias channel in `Speck/deploy/layers.py` and `reference.py`; then the arm B QAT runs on the 4090.
+3. The mapping table under gating (`scripts/mapping_report.py`: drop the offsets as the criterion, keep them as the record; add the saturation margins and the bias column).
+4. H8 at scale: a full lattice touch frame on a 32×32×16 map, the cross-core order of register writes against spikes from another core, and the cost of two writes plus one frame per layer and step.
+5. The open items of Section 7 unchanged (cluster smoke jobs, PTQ baseline row, make_sweep wiring).
