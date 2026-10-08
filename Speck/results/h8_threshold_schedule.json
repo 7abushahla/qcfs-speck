@@ -13,23 +13,23 @@
    "1546": 10,
    "1547": 0
   },
-  "regs_after_open": {
+  "regs_after_raise": {
    "1546": 255,
    "1547": 127
   },
-  "spikes_15_at_open": 0,
+  "spikes_15_at_raised": 0,
   "state_after_15": 15,
-  "regs_after_close": {
+  "regs_after_lower": {
    "1546": 10,
    "1547": 0
   },
-  "raw_state_before_and_after_write_down": [
+  "raw_state_before_and_after_lower": [
    15,
    15
   ],
-  "spikes_touch_at_theta": 1,
-  "state_after_touch": 6,
-  "spikes_15_more_at_open": 0,
+  "spikes_check_at_theta": 1,
+  "state_after_check": 6,
+  "spikes_15_more_at_raised": 0,
   "state_end": 21,
   "pass": true
  },
@@ -109,5 +109,5 @@
   }
  ],
  "D_pass": true,
- "verdict": "GATING EXECUTABLE: run-time threshold writes take effect, preserve states and order in the FIFO; the touch applies the neuron's pending update and tests it at theta, so the check needs no release"
+ "verdict": "THRESHOLD SCHEDULING EXECUTABLE: run-time threshold writes take effect, preserve states and order in the FIFO; the check applies the neuron's pending update and tests it at theta, so the check needs no release"
 }
