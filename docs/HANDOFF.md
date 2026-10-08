@@ -134,6 +134,23 @@ Two actions.
 1. **A/B, float stage:** `bash scripts/ab_bias.sh` runs arm A (`--norm scale`, bias-free) against arm B (`--norm bn`, batch norm with mean and shift, which folds to a per-channel bias) for VGG-8 and VGG-16, three seeds, 20 epochs by default (`EPOCHS=100` for the paper's numbers), and prints means and standard deviations. If the gap is within noise the paper keeps A and cites Arfa et al.; if not, the per-step bias goes on the chip (item 2) and its control cost is measured.
 2. **H7, the bias tick on the kit:** `Speck/.venv/bin/python Speck/h7_bias_tick.py` runs H2's layer with a per-feature bias register and one host-issued slow-clock tick per time-step, and compares spikes and states on every neuron and step with the QCFS reference with +b. Four checks: tick before the data, tick after the data (order invariance), no tick (the register alone does nothing), two ticks (equals 2b, so the bias is per tick and a free-running clock would deliver a rate). `h7_bias_tick.py software` runs the reference and the budget without the kit; `tests/test_bias_tick.py` covers it. If H7 is exact, a bias-carrying network is deployable under per-step control at one tick per step, with the positive bias counted in the budget and the register zeroed on waiting layers during completion.
 
+### 5.1 The A/B result (8 October, 100 epochs, float stage, L = 15, k = 4, seeds 42 to 44)
+
+Best validation accuracy over 100 epochs and the test accuracy of that epoch; `results/train/*_float*.json`.
+
+| arch | seed | A bias-free (scale-only norm) val / test | B bias (batch norm with shift) val / test |
+|---|---|---|---|
+| VGG-8 | 42 | 82.02 / 81.46 | 87.54 / 86.65 |
+| VGG-8 | 43 | 79.96 / 79.30 | 87.88 / 86.87 |
+| VGG-8 | 44 | 81.08 / 79.38 | 87.46 / 86.62 |
+| VGG-8 | mean (sd) | 81.02 (1.03) / 80.05 (1.22) | 87.63 (0.22) / 86.71 (0.14) |
+| VGG-16 | 42 | 88.88 / 88.22 | 93.82 / 93.48 |
+| VGG-16 | 43 | 89.54 / 88.70 | 93.96 / 93.56 |
+| VGG-16 | 44 | 88.34 / 88.08 | 93.68 / 93.60 |
+| VGG-16 | mean (sd) | 88.92 (0.60) / 88.33 (0.33) | 93.82 (0.14) / 93.55 (0.06) |
+
+Reading. Removing the bias and the batch-norm shift costs 6.6 points on VGG-8 and 5.2 on VGG-16 on the test set, with the bias-free arm also three to five times noisier across seeds. The gap is larger than any sensible margin, so "bias-free without significant impact" (Arfa et al.) does not describe these networks, and the per-step bias on the chip (H7, one additive bias tick per time-step, software reference in `logs/h7_software.json`, chip half pending the kit) is the mechanism that would recover it. Whether the gap survives the QAT stage is untested, since the QAT stage waits on the threshold decision of Section 8. Under threshold gating a bias tick delivered while the threshold sits at 32767 adds the bias without a test, which is cleaner than under arming.
+
 ## 6. Known open issues
 
 1. **The readout threshold.** With the loss on the linear logits the last layer's λ gets no training signal, so the spiking readout lags the logits (20.5% against 26.2% in the CPU probe). It should be set from the logit distribution at the QAT switch; not implemented.
