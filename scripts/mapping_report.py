@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""The mapping table of a QAT checkpoint (Task 3.3): integer thresholds, offsets and feasibility per layer.
+
+    python scripts/mapping_report.py --ckpt results/train/vgg8_speck_if_L15_k4_s42_qat.pth \
+        --out results/mapping/vgg8_speck_if_L15_k4_s42.json [--n 1000] [--T 15]
+
+Runs the integer reference SNN on the calibration subset (cal1000, or its first n images), reports B_cal, B with
+margin, the static bound, the int16 state margins and the used weight range per layer, and the ladder step the
+plan prescribes for an infeasible layer. The JSON renders Table VI.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import torch
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+for _p in ("QCFS", "QCFSActQ", "common", "Speck"):
+    if str(REPO_ROOT / _p) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / _p))
+from deploy.calibrate import calibrate, ladder_step  # noqa: E402
+from deploy.layers import layers_from_checkpoint  # noqa: E402
+from sweep_cifar10 import get_cal_images  # noqa: E402
+
+
+def mapping(ckpt: Path, images: list, T: int, k: int) -> dict:
+    rec = torch.load(ckpt, map_location="cpu", weights_only=False)["record"]
+    mode = rec["args"]["mode"]
+    layers = layers_from_checkpoint(ckpt, mode)
+    report = calibrate(layers, images, T, k)
+    thetas = [L.theta for L in layers]
+    return dict(ckpt=str(ckpt), arch=rec["args"]["arch"], mode=mode, L=rec["args"]["L"], k=k, T=T,
+                n_images=len(images), theta_ints=thetas, feasible=all(r["feasible_cal"] for r in report),
+                ladder=ladder_step(thetas, report), layers=report)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ckpt", required=True, type=Path)
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--n", type=int, default=1000, help="calibration images from cal1000")
+    ap.add_argument("--T", type=int, default=None, help="horizon (default L)")
+    ap.add_argument("--data-root", default=None)
+    a = ap.parse_args(argv)
+    rec = torch.load(a.ckpt, map_location="cpu", weights_only=False)["record"]
+    k, L = rec["args"]["k"], rec["args"]["L"]
+    images = get_cal_images(k, a.n, Path(a.data_root) if a.data_root else None)
+    out = mapping(a.ckpt, images, a.T or L, k)
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    a.out.write_text(json.dumps(out, indent=1))
+    print(f"{'layer':8} {'theta':>5} {'B_cal':>5} {'B':>4} {'B_static':>8} {'w_min':>5} {'w_max':>5} feasible")
+    for r in out["layers"]:
+        print(f"{r['layer']:8} {r['theta']:5d} {r['B_cal']:5d} {r['B']:4d} {r['B_static']:8d} "
+              f"{r['used_w_min']:5d} {r['used_w_max']:5d} {'yes' if r['feasible_cal'] else 'NO'}")
+    print(f"feasible {out['feasible']}; ladder {out['ladder']} -> {a.out}")
+    return out
+
+
+if __name__ == "__main__":
+    main()

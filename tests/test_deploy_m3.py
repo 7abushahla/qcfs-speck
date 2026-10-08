@@ -116,6 +116,43 @@ def test_theta_from_budget_makes_every_layer_feasible():
     assert [L.theta for L in layers] == thetas and net.speck_kwargs["theta_ints"] == thetas
 
 
+# ----------------------------------------------------------------------------- the runner and the mapping report
+def test_cal_images_are_integer_pixels():
+    sys.path.insert(0, str(ROOT / "common"))
+    from sweep_cifar10 import get_cal_images
+    from subsets import load_subset
+    imgs = get_cal_images(4, 2)
+    assert len(imgs) == 2 and imgs[0].shape == (3, 32, 32) and imgs[0].dtype == torch.long
+    assert 0 <= int(imgs[0].min()) and int(imgs[0].max()) <= 15
+    assert load_subset("cal1000")[:2] == load_subset("cal1000")[:2]       # the subset is fixed
+
+
+def test_qat_stage_takes_theta_from_the_budget_and_reports_the_mapping():
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    from mapping_report import mapping
+    g = torch.Generator().manual_seed(0)
+    data = [(torch.rand(8, 3, 32, 32, generator=g), torch.randint(0, 10, (8,), generator=g)) for _ in range(3)]
+    cal = [torch.randint(0, 16, (3, 32, 32), generator=g) for _ in range(3)]
+    loaders = dict(train=data, val=data[:1], test=data[:1], cal=cal)
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "float", "--epochs", "1", "--out-dir", d],
+                loaders=loaders)
+        q = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
+                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        assert q["args"]["theta_from"] == "budget" and q["args"]["fixed_theta"] is True
+        assert all(r["feasible_cal"] for r in q["calibration_at_switch"])
+        assert len(q["calibration"]) == 8 and q["B_max"] == max(r["B"] for r in q["calibration"])
+        assert q["theta_ints"] == q["theta_ints_at_switch"]              # fixed during fine-tuning
+        m = mapping(Path(q["ckpt"]), cal, T=15, k=4)
+        assert m["theta_ints"] == q["theta_ints"] and len(m["layers"]) == 8 and "ladder" in m
+        assert [r["B"] for r in m["layers"]] == [r["B"] for r in q["calibration"]]   # the checkpoint reproduces it
+        w = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
+                 "--out-dir", d, "--snn-T", "0", "--theta-from", "weights"], loaders=loaders)
+        assert "calibration_at_switch" not in w and "feasible" in w
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

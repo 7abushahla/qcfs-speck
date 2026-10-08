@@ -117,3 +117,14 @@ def get_speck_cifar10_loaders(
     val = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=workers, pin_memory=pin)
     test = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=workers, pin_memory=pin)
     return train, val, test
+
+
+def get_cal_images(k: int, n: int | None = None, data_root: Path | None = None, name: str = "cal1000") -> list:
+    """The fixed calibration subset as integer images [3, 32, 32] in 0..2^k-1 (test transform, no augmentation),
+    the input of the integer reference SNN; the first n of the subset when n is given."""
+    from input_quant import quantize_pixels
+    from subsets import load_subset
+    root = (data_root if data_root is not None else default_cifar10_root()).expanduser()
+    ds = datasets.CIFAR10(root, train=True, download=True, transform=transforms.ToTensor())
+    idx = load_subset(name)[:n]
+    return [quantize_pixels(ds[i][0], k) for i in idx]

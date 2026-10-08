@@ -29,7 +29,7 @@ import torch
 import torch.nn as nn
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-for _p in ("QCFS", "QCFSActQ", "common"):
+for _p in ("QCFS", "QCFSActQ", "common", "Speck"):
     if str(REPO_ROOT / _p) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT / _p))
 
@@ -38,6 +38,8 @@ from Models.speck import (  # noqa: E402
     calibrate_readout, calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy,
     set_quantize, threshold_of, TiedQATConv2d,
 )
+from deploy.calibrate import calibrate, theta_from_budget  # noqa: E402
+from deploy.layers import layers_from_model  # noqa: E402
 from qcfs_equiv_models import SPECK_ARCHS, build_qcfs_equiv_model  # noqa: E402
 
 
@@ -64,6 +66,11 @@ def parse(argv=None):
                          "ai8x default). Lower values clip the top weights and were found harmful (handoff, Section 4)")
     ap.add_argument("--fixed-theta", action="store_true",
                     help="qat: choose theta_int once at the switch instead of at every forward pass (ai8x adapts)")
+    ap.add_argument("--theta-from", choices=("budget", "weights"), default="budget",
+                    help="qat: budget = the largest even theta_int per layer whose per-step drive on the calibration "
+                         "images stays within the 127 token budget (the integer reference SNN decides; fixed during "
+                         "fine-tuning); weights = the ai8x output-shift rule, theta_int from the weight range")
+    ap.add_argument("--cal-n", type=int, default=1000, help="qat: calibration images from cal1000 for the budget rule")
     ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")
     ap.add_argument("--loss-on", choices=("pre", "out"), default="pre",
                     help="pre: cross-entropy on the last layer's pre-activation (linear logits, as the wide output of "
@@ -88,6 +95,8 @@ def parse(argv=None):
         a.lr = 0.1 if a.stage == "float" else 0.01
     if a.snn_T is None:
         a.snn_T = a.L
+    if a.stage == "qat" and a.theta_from == "budget":
+        a.fixed_theta = True                     # the budget sets theta_int; adapting it would refill int8
     return a
 
 
@@ -205,6 +214,15 @@ def _calib_batches(train_loader, n: int = 4) -> list:
     return out
 
 
+_COMPACT = ("layer", "theta", "B_cal", "B", "B_static", "feasible_cal", "feasible_static", "state_min",
+            "state_max", "floor_margin", "sat_margin", "used_w_min", "used_w_max", "n_images", "T")
+
+
+def _compact(report: list) -> list:
+    """The calibration report's per-layer numbers for the JSON record (the mapping table's columns)."""
+    return [{k: r[k] for k in _COMPACT} for r in report]
+
+
 def _thresholds(model) -> list:
     return [threshold_of(m) for m in model.body if threshold_of(m) is not None and not isinstance(m, TiedQATConv2d)]
 
@@ -232,6 +250,9 @@ def run(argv=None, loaders=None, log=print) -> dict:
         tr, va, te = get_speck_cifar10_loaders(a.k, a.batch_size, a.workers, g,
                                                Path(a.data_root) if a.data_root else None)
         loaders = dict(train=tr, val=va, test=te)
+    if a.stage == "qat" and "cal" not in loaders:
+        from sweep_cifar10 import get_cal_images
+        loaders["cal"] = get_cal_images(a.k, a.cal_n, Path(a.data_root) if a.data_root else None)
     tag = f"{a.arch}_{a.mode}_L{a.L}_k{a.k}_s{a.seed}_{a.stage}" + ("_bnref" if a.norm == "bn" else "")
     out_dir = Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -249,8 +270,12 @@ def run(argv=None, loaders=None, log=print) -> dict:
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
         model.load_state_dict(ck["state_dict"])
         fold_norms(model)
-        rec["theta_ints_at_switch"] = choose_theta_ints(model, q=a.theta_quantile, cap=a.theta_cap,
-                                                        adapt=not a.fixed_theta)
+        if a.theta_from == "budget":
+            rec["theta_ints_at_switch"], report = theta_from_budget(model, loaders["cal"], T=a.L, k=a.k)
+            rec["calibration_at_switch"] = _compact(report)
+        else:
+            rec["theta_ints_at_switch"] = choose_theta_ints(model, q=a.theta_quantile, cap=a.theta_cap,
+                                                            adapt=not a.fixed_theta)
         set_quantize(model, True)
         model.to(device)
         rec["init_from"] = str(a.init_from)
@@ -272,6 +297,11 @@ def run(argv=None, loaders=None, log=print) -> dict:
                test_acc=accuracy(model, loaders["test"], device), thresholds=_thresholds(model))
     if a.stage == "qat":
         rec["occupancy"] = integer_occupancy(model)
+        report = calibrate(layers_from_model(model), loaders["cal"], T=a.L, k=a.k)   # the fine-tuned integers
+        rec["calibration"] = _compact(report)
+        rec["feasible"] = all(r["feasible_cal"] for r in report)
+        rec["B_max"] = max(r["B"] for r in report)
+        log(f"[{tag}] offsets B {[r['B'] for r in report]}  feasible {rec['feasible']}")
         if a.snn_T:
             rec["test_snn_acc"] = snn_accuracy(model, a.mode, a.arch, a, loaders["test"], device)
     rec["elapsed_s"] = round(time.time() - t0, 1)
