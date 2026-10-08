@@ -1,9 +1,10 @@
 """The integer reference SNN: the QCFS rule, step by step, on the integer layers.
 
-reference      the ordinary converted SNN under direct encoding, m = v + K x, s = H(m - Theta), v = m - s Theta,
-               v(0) = Theta / 2, one spike at most per step; the per-step target of the arm-and-check schedule
+reference      the ordinary converted SNN under direct encoding, m = v + K x + b, s = H(m - Theta), v = m - s Theta,
+               v(0) = Theta / 2, one spike at most per step, the per-feature integer bias b added once per step;
+               the per-step target of the arm-and-check schedule
 represented_counts   the completion target: integrate the whole window, then count,
-               c = clip(floor(I / Theta + 1/2), 0, T), the represented ANN on the integer grid
+               c = clip(floor((I + T b) / Theta + 1/2), 0, T), the represented ANN on the integer grid
 float_snn_counts     the float QCFS SNN (SpikingJelly pipeline) read layer by layer, for gate G-B
 """
 from __future__ import annotations
@@ -24,7 +25,11 @@ def _input(layers, img, k, planes):
 
 
 def reference(layers, img, T, k=4, planes=True):
-    """Returns spikes[l][t] (LongTensor, 0/1), states[l][t] (LongTensor), pos[l][t] (positive-only contributions)."""
+    """Returns spikes[l][t] (LongTensor, 0/1), states[l][t] (LongTensor), pos[l][t] (positive-only contributions).
+
+    The bias of a layer is added to every neuron at every step; pos records the positive kernel contributions plus
+    max(b, 0), the drive a token offset must cover.
+    """
     spikes = [[None] * T for _ in layers]
     states = [[None] * T for _ in layers]
     pos = [[None] * T for _ in layers]
@@ -33,8 +38,8 @@ def reference(layers, img, T, k=4, planes=True):
     for t in range(T):
         x = x0
         for l, L in enumerate(layers):
-            I = L.conv(x)
-            pos[l][t] = L.conv_pos(x)
+            I = L.drive(x)
+            pos[l][t] = L.drive_pos(x)
             m = v[l] + I
             s = (m >= L.theta).double()
             v[l] = m - s * L.theta
@@ -57,11 +62,12 @@ def predict(spikes_last) -> int:
 
 def represented_counts(layers, img, T, k=4, planes=True):
     """Window counts per layer under integrate-then-count: layer 0 integrates T steps of the constant input, every
-    later layer integrates the pooled window counts of the layer before, and each counts clip(floor(I/Theta + 1/2), 0, T)."""
+    later layer integrates the pooled window counts of the layer before, and each counts
+    clip(floor((I + T b)/Theta + 1/2), 0, T), the bias delivered once per step adding T b to the window charge."""
     x = _input(layers, img, k, planes) * T
     out = []
     for L in layers:
-        I = L.conv(x)
+        I = L.conv(x) + T * L.bias.double()[:, None, None]
         c = torch.clamp(torch.floor(I / L.theta + 0.5), 0, T)
         out.append(c.long())
         x = sum_pool(c, L.pool_after) if L.pool_after > 1 else c

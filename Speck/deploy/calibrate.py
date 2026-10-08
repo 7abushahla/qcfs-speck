@@ -3,8 +3,10 @@
 For every layer the arm-and-check offset must exceed v(t-1) + P(t) - Theta on every neuron and step, P being the
 positive-only contributions of the step (docs/arm-and-check-tokens.pdf). B_cal is that maximum over the calibration
 images plus one, B adds the margin max(2, ceil(0.1 B_cal)), and the synaptic regime needs B <= 127. B_static is the
-weight-only bound of the lemma. The per-step drive is linear in Theta, so the threshold a layer can afford follows
-from one reference run: that is theta_from_budget.
+weight-only bound of the lemma, with the per-feature integer bias in it: P_max is the largest positive drive of a
+feature, amp times its positive kernel sum plus max(b_f, 0), and N_min the most negative, amp times its negative kernel
+sum plus min(b_f, 0). The per-step drive is linear in Theta, so the threshold a layer can afford follows from one
+reference run: that is theta_from_budget.
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import math
 import numpy as np
 import torch
 
-from .layers import Layer
+from .layers import Layer, bias_frames
 from .reference import reference
 
 FLOOR, CEIL, SYNAPTIC = -32768, 32767, 127
@@ -25,7 +27,8 @@ def _amp_in(layers, l):
 
 
 def calibrate(layers, images, T, k=4, planes=True, margin_frac=0.1, margin_min=2):
-    """Per layer: B_cal, B, B_static, state extremes, used weight range, feasibility under B <= 127."""
+    """Per layer: B_cal, B, B_static, state extremes, used weight range, bias extremes and frames, feasibility under
+    B <= 127."""
     n = len(layers)
     worst = [(-math.inf, None)] * n
     vmin = [math.inf] * n
@@ -45,7 +48,9 @@ def calibrate(layers, images, T, k=4, planes=True, margin_frac=0.1, margin_min=2
         amp = _amp_in(layers, l)
         wpos = L.w.clamp(min=0).double().sum(dim=(1, 2, 3))
         wneg = L.w.clamp(max=0).double().sum(dim=(1, 2, 3))
-        P_max, N_min = amp * float(wpos.max()), amp * float(wneg.min())
+        b = L.bias.double()
+        P_max = float((amp * wpos + b.clamp(min=0)).max())      # per feature, the kernel's positive sum plus max(b, 0)
+        N_min = float((amp * wneg + b.clamp(max=0)).min())      # per feature, the kernel's negative sum plus min(b, 0)
         V_max, V_min = float(L.v0), float(L.v0)
         for _ in range(1, T):
             V_max = max(L.theta - 1, V_max + P_max - L.theta)
@@ -56,6 +61,9 @@ def calibrate(layers, images, T, k=4, planes=True, margin_frac=0.1, margin_min=2
         out.append(dict(
             layer=L.name, theta=L.theta, v0=L.v0, cin=L.cin, cout=L.cout, k=L.k, pool_after=L.pool_after,
             used_w_min=int(L.w.min()), used_w_max=int(L.w.max()),
+            bias_max=int(L.bias.abs().max()) if L.bias.numel() else 0,   # largest |b_f|
+            bias_min=int(L.bias.min()) if L.bias.numel() else 0,         # the most negative b_f
+            bias_frames=bias_frames(L.bias),                             # int8 bias frames per step
             bound_cal=worst[l][0], at_image_step=worst[l][1], B_cal=B_cal, B=B,
             P_max=P_max, N_min=N_min, V_max=V_max, V_min=V_min, B_static=B_static,
             state_min=int(vmin[l]), state_max=int(vmax[l]),

@@ -3,7 +3,10 @@
 A Layer holds what one Speck core holds: the int8 kernel K, the even integer threshold Theta, the initial state
 Theta / 2, the geometry, and whether a 2 by 2 sum pool follows. The first layer's kernel is the bit-plane fold of the
 trained integers (plane b carries K * 2^b), so the layer is driven by 0/1 bit-plane counts. The pooling factor of a
-pooled layer sits in the next layer's integers through u_in = lambda / 4, never in a threshold.
+pooled layer sits in the next layer's integers through u_in = lambda / 4, never in a threshold. A layer also holds a
+per-output-feature integer bias b_f, added to each neuron once per step (delivered on the chip as a synaptic bias frame,
+one zero-position event per neuron per step through a kernel whose entry for feature f is b_f, several frames when
+|b_f| > 127), so the per-step rule is m = v(t-1) + K x(t) + b, s = H(m - Theta), v = m - s Theta.
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ class Layer:
     in_hw: int
     out_hw: int
     pool_after: int = 1
+    bias: torch.Tensor | None = None   # LongTensor [cout], the per-feature integer bias added once per step
 
     def __post_init__(self):
         if self.theta % 2 or self.theta <= 0:
@@ -33,6 +37,12 @@ class Layer:
         if int(self.w.abs().max()) > 127:
             raise ValueError(f"{self.name}: integer weights exceed int8")
         self.w = self.w.long()
+        if self.bias is None:
+            self.bias = torch.zeros(self.cout, dtype=torch.long)
+        else:
+            self.bias = torch.as_tensor(self.bias).long().flatten()
+            if self.bias.shape != (self.cout,):
+                raise ValueError(f"{self.name}: bias must have shape [{self.cout}], got {tuple(self.bias.shape)}")
 
     @property
     def cout(self): return int(self.w.shape[0])
@@ -53,6 +63,36 @@ class Layer:
     def conv_pos(self, x: torch.Tensor) -> torch.Tensor:
         return F.conv2d(x.double()[None], self.w.clamp(min=0).double(), stride=self.stride, padding=self.pad)[0]
 
+    def drive(self, x: torch.Tensor) -> torch.Tensor:
+        """One step's drive K x + b, the kernel contributions plus the per-feature bias, in float64."""
+        return self.conv(x) + self.bias.double()[:, None, None]
+
+    def drive_pos(self, x: torch.Tensor) -> torch.Tensor:
+        """The positive-only drive, the positive kernel contributions plus max(b, 0)."""
+        return self.conv_pos(x) + self.bias.clamp(min=0).double()[:, None, None]
+
+
+def bias_frames(bias) -> int:
+    """Number of int8 bias frames per step, ceil(max |b_f| / 127), zero when the bias is all zero or absent."""
+    if bias is None:
+        return 0
+    b = torch.as_tensor(bias).long()
+    if b.numel() == 0:
+        return 0
+    m = int(b.abs().max())
+    return -(-m // 127)
+
+
+def _integer_bias(conv, cout: int) -> torch.Tensor:
+    """conv.integer_bias() when the conv provides it, otherwise zeros; always a LongTensor [cout] on the CPU."""
+    fn = getattr(conv, "integer_bias", None)
+    if fn is None:
+        return torch.zeros(cout, dtype=torch.long)
+    b = fn() if callable(fn) else fn
+    if b is None:
+        return torch.zeros(cout, dtype=torch.long)
+    return torch.as_tensor(b).detach().cpu().long().flatten()
+
 
 def layers_from_model(model) -> list:
     """Integer layers of a SpeckVGG (QCFS or QCFSActQ realization) from its current thresholds and theta_ints."""
@@ -66,8 +106,9 @@ def layers_from_model(model) -> list:
         if i == 0:
             w = fold_first_layer(w, k)
         theta = conv.theta_int
+        bias = _integer_bias(conv, int(w.shape[0]))
         layers.append(Layer(spec["name"], w, theta, theta // 2, spec["stride"], spec["pad"], spec["in_hw"],
-                            spec["out_hw"], spec["pool_after"]))
+                            spec["out_hw"], spec["pool_after"], bias=bias))
     return layers
 
 
@@ -78,6 +119,7 @@ def layers_from_checkpoint(path, mode: str = "if") -> list:
     rec = ck["record"]
     a = rec["args"]
     net = build_qcfs_equiv_model(a["arch"], mode, L=a["L"], num_classes=10, k=a["k"], theta_ints=rec["theta_ints"])
-    net.load_state_dict(ck["state_dict"])
+    from Models.speck import load_state_dict_compat
+    load_state_dict_compat(net, ck["state_dict"])
     net.eval()
     return layers_from_model(net)

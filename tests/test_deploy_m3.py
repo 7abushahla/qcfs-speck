@@ -9,7 +9,7 @@ for p in ("QCFS", "QCFSActQ", "common", "Speck"):
     sys.path.insert(0, str(ROOT / p))
 from deploy.calibrate import calibrate, theta_from_budget  # noqa: E402
 from deploy.encoding import planes_from_image  # noqa: E402
-from deploy.layers import Layer, layers_from_model  # noqa: E402
+from deploy.layers import Layer, bias_frames, layers_from_model  # noqa: E402
 from deploy.reference import predict, reference, represented_counts, sum_pool  # noqa: E402
 from Models import init_weights_fixed  # noqa: E402
 from Models.speck import ScaleNorm2d, calibrate_thresholds, fold_norms, set_quantize  # noqa: E402
@@ -151,6 +151,99 @@ def test_qat_stage_takes_theta_from_the_budget_and_reports_the_mapping():
         w = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
                  "--out-dir", d, "--snn-T", "0"], loaders=loaders)                       # the default is weights
         assert w["args"]["theta_from"] == "weights" and "calibration_at_switch" not in w and "feasible" in w
+
+
+# ----------------------------------------------------------------------------- the per-layer integer bias
+def test_layer_bias_defaults_to_zero_and_is_validated():
+    w = torch.ones(2, 1, 1, 1, dtype=torch.long)
+    L0 = Layer("c0", w, 4, 2, 1, 0, 1, 1)
+    assert L0.bias.dtype == torch.long and L0.bias.tolist() == [0, 0]
+    L1 = Layer("c1", w, 4, 2, 1, 0, 1, 1, bias=torch.tensor([3, -5]))
+    x = torch.ones(1, 1, 1, dtype=torch.long)
+    assert L1.drive(x)[:, 0, 0].tolist() == [4.0, -4.0]          # conv 1 plus the bias per feature
+    assert L1.drive_pos(x)[:, 0, 0].tolist() == [4.0, 1.0]       # the positive drive adds max(b, 0) only
+    assert torch.equal(L1.conv(x), L0.conv(x))                   # conv and conv_pos are untouched by the bias
+    try:
+        Layer("bad", w, 4, 2, 1, 0, 1, 1, bias=torch.tensor([1, 2, 3]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a bias of the wrong length must be rejected")
+
+
+def test_bias_frames_counts_int8_frames():
+    assert bias_frames(torch.tensor([0, 0])) == 0 and bias_frames(None) == 0
+    assert bias_frames(torch.tensor([127, -3])) == 1 and bias_frames(torch.tensor([-128])) == 2
+    assert bias_frames(torch.tensor([254])) == 2 and bias_frames(torch.tensor([300])) == 3
+
+
+def test_reference_adds_the_bias_each_step():
+    # one neuron, weight 3, input 1 per step, theta 4, v0 2, with b added at every step
+    w = torch.full((1, 1, 1, 1), 3, dtype=torch.long)
+    one = torch.ones(1, 1, 1, dtype=torch.long)
+    # b = 1: drive 4 every step, m = 2 + 4 = 6 fire v 2, and so on
+    spikes, states, pos = reference([Layer("c0", w, 4, 2, 1, 0, 1, 1, bias=torch.tensor([1]))], one, T=4, planes=False)
+    assert [int(s.sum()) for s in spikes[0]] == [1, 1, 1, 1]
+    assert [int(v.sum()) for v in states[0]] == [2, 2, 2, 2]
+    assert [float(q.sum()) for q in pos[0]] == [4.0] * 4                 # positive kernel sum 3 plus max(b, 0) = 1
+    # b = -2: drive 1 every step, m = 3 no v 3; m = 4 fire v 0; m = 1 no; m = 2 no; m = 3 no; m = 4 fire v 0
+    spikes, states, pos = reference([Layer("c0", w, 4, 2, 1, 0, 1, 1, bias=torch.tensor([-2]))], one, T=6, planes=False)
+    assert [int(s.sum()) for s in spikes[0]] == [0, 1, 0, 0, 0, 1]
+    assert [int(v.sum()) for v in states[0]] == [3, 0, 1, 2, 3, 0]
+    assert [float(q.sum()) for q in pos[0]] == [3.0] * 6                 # a negative bias adds nothing to pos
+    # b = 5 on a zero input: the bias alone crosses theta, m = 2 + 5 = 7 fire v 3; m = 8 fire v 4; m = 9 fire v 5
+    zero = torch.zeros(1, 1, 1, dtype=torch.long)
+    spikes, states, pos = reference([Layer("c0", w, 4, 2, 1, 0, 1, 1, bias=torch.tensor([5]))], zero, T=3, planes=False)
+    assert [int(s.sum()) for s in spikes[0]] == [1, 1, 1]
+    assert [int(v.sum()) for v in states[0]] == [3, 4, 5]
+    assert [float(q.sum()) for q in pos[0]] == [5.0] * 3
+    # the bias-free layer on the same zero input never fires
+    spikes, _, _ = reference([Layer("c0", w, 4, 2, 1, 0, 1, 1)], zero, T=3, planes=False)
+    assert sum(int(s.sum()) for s in spikes[0]) == 0
+
+
+def test_represented_counts_add_T_times_the_bias():
+    # two features on a constant input of 5 per step (3 + 2), theta 10, T 5, bias +2 and -4:
+    # clip(floor((T I + T b) / theta + 1/2), 0, T) = floor(35/10 + 1/2) = 4 and floor(5/10 + 1/2) = 1
+    w = torch.tensor([[[[3]], [[2]]], [[[3]], [[2]]]], dtype=torch.long)
+    img = torch.tensor([[[1]], [[1]]], dtype=torch.long)
+    T, theta = 5, 10
+    b = torch.tensor([2, -4])
+    c = represented_counts([Layer("c0", w, theta, 5, 1, 0, 1, 1, bias=b)], img, T=T, planes=False)
+    expect = torch.clamp(torch.floor((T * 5 + T * b.double()) / theta + 0.5), 0, T).long()
+    assert c[0][:, 0, 0].tolist() == expect.tolist() == [4, 1]
+    c0 = represented_counts([Layer("c0", w, theta, 5, 1, 0, 1, 1)], img, T=T, planes=False)
+    assert c0[0][:, 0, 0].tolist() == [3, 3]                              # without the bias, floor(25/10 + 1/2) = 3
+
+
+def test_calibrate_reports_the_bias_and_bounds_it():
+    # one neuron per pixel, weight 120, every input set, theta 2, v0 1, as in test_calibrate_margin_and_feasibility
+    w = torch.tensor([[[[120]]]], dtype=torch.long)
+    one = torch.ones(1, 2, 2, dtype=torch.long)
+    r0 = calibrate([Layer("c0", w, 2, 1, 1, 0, 2, 2)], [one], T=1, planes=False)[0]
+    assert r0["bias_max"] == 0 and r0["bias_min"] == 0 and r0["bias_frames"] == 0 and r0["P_max"] == 120
+    r = calibrate([Layer("c0", w, 2, 1, 1, 0, 2, 2, bias=torch.tensor([300]))], [one], T=1, planes=False)[0]
+    assert r["bias_max"] == 300 and r["bias_min"] == 300 and r["bias_frames"] == 3
+    assert r["P_max"] == 120 + 300 and r["N_min"] == 0                   # the positive bias raises P_max only
+    assert r["B_cal"] == 1 + 420 - 2 + 1 == r["B_static"]               # the measured bound carries the bias too
+    rn = calibrate([Layer("c0", w, 2, 1, 1, 0, 2, 2, bias=torch.tensor([-50]))], [one], T=1, planes=False)[0]
+    assert rn["bias_max"] == 50 and rn["bias_min"] == -50 and rn["bias_frames"] == 1
+    assert rn["P_max"] == 120 and rn["N_min"] == -50                    # a negative bias lowers N_min, never P_max
+    assert rn["B_cal"] == r0["B_cal"]                                    # and never raises the measured offset
+    # per feature: the bound is the maximum over features of the kernel's positive sum plus the feature's bias
+    w2 = torch.tensor([[[[120]]], [[[10]]]], dtype=torch.long)
+    r2 = calibrate([Layer("c0", w2, 2, 1, 1, 0, 2, 2, bias=torch.tensor([0, 200]))], [one], T=1, planes=False)[0]
+    assert r2["P_max"] == 210 and r2["bias_max"] == 200 and r2["bias_frames"] == 2
+
+
+def test_layers_from_model_carries_a_zero_bias_for_the_test_network():
+    net = _trained_like_net()
+    layers = layers_from_model(net)
+    assert all(L.bias.dtype == torch.long and L.bias.shape == (L.cout,) for L in layers)
+    assert all(int(L.bias.abs().max()) == 0 for L in layers)             # the test network has no bias
+    assert all(bias_frames(L.bias) == 0 for L in layers)
+    report = calibrate(layers, [torch.randint(0, 16, (3, 32, 32))], T=2)
+    assert all(r["bias_max"] == 0 and r["bias_min"] == 0 and r["bias_frames"] == 0 for r in report)
 
 
 if __name__ == "__main__":

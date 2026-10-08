@@ -178,21 +178,63 @@ def test_reference_norm_is_ordinary_batch_norm():
     net(torch.rand(2, 3, 32, 32)).sum().backward()
 
 
-def test_qat_stage_refuses_a_batch_norm_checkpoint():
+def test_batch_norm_folds_into_weights_and_bias():
+    # the fold is ai8x's fuse_bn_layers and Jacob et al.'s: w * gamma / sigma into the weights, beta - mu * gamma / sigma
+    # into the bias; the function of the network is unchanged in eval mode
+    torch.manual_seed(0)
+    net = build_qcfs_equiv_model("vgg8_speck", "if", L=15, num_classes=10, k=4, norm="bn")
+    init_weights_fixed(net, seed=42)
+    set_quantize(net, False)
+    from Models.speck import set_relu
+    set_relu(net, True)                        # compare through ReLU: the QCFS grid would turn 1e-6 into one level
+    x = torch.rand(8, 3, 32, 32)
+    for m in net.modules():
+        if isinstance(m, nn.BatchNorm2d):
+            m.momentum = 1.0
+    net.train()
+    with torch.no_grad():
+        net(x)
+    net.eval()
+    with torch.no_grad():
+        before = net(x)
+    fold_norms(net)
+    assert not any(isinstance(m, nn.BatchNorm2d) for m in net.modules())
+    convs = [m for m in net.body if isinstance(m, TiedQATConv2d)]
+    assert any(float(c.bias_f.abs().max()) > 0 for c in convs)          # the shift became a bias
+    with torch.no_grad():
+        after = net(x)
+    assert torch.allclose(before, after, atol=1e-4), float((before - after).abs().max())
+
+
+def test_bias_quantizes_in_membrane_units():
+    # b_int = round(b / rho) with rho = lambda / theta_int, the bias scale of Jacob et al. (s_w times the input scale)
+    net = build_qcfs_equiv_model("vgg8_speck", "if", L=15, num_classes=10, k=4, norm="bn")
+    init_weights_fixed(net, seed=42)
+    from Models.speck import set_tied_units
+    set_tied_units(net)
+    c = [m for m in net.body if isinstance(m, TiedQATConv2d)][2]
+    c.bias_f.data.fill_(3.7 * c.rho())
+    assert c.integer_bias().tolist() == [4] * c.out_channels
+    assert abs(c.rho() - c.scale() * c.unit_in) < 1e-9
+
+
+def test_qat_stage_accepts_a_batch_norm_anchor():
     import tempfile
     sys.path.insert(0, str(ROOT / "scripts"))
     from train_speck import run
-    data = [(torch.rand(4, 3, 32, 32), torch.randint(0, 10, (4,)))]
-    loaders = dict(train=data, val=data, test=data)
+    g = torch.Generator().manual_seed(0)
+    data = [(torch.rand(8, 3, 32, 32, generator=g), torch.randint(0, 10, (8,), generator=g)) for _ in range(3)]
+    cal = [torch.randint(0, 16, (3, 32, 32), generator=g) for _ in range(2)]
+    loaders = dict(train=data, val=data[:1], test=data[:1], cal=cal)
     with tempfile.TemporaryDirectory() as d:
-        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--epochs", "1",
-                 "--out-dir", d], loaders=loaders)
-        try:
-            run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--init-from", f["ckpt"], "--epochs", "1",
-                 "--out-dir", d], loaders=loaders)
-        except SystemExit:
-            return
-    raise AssertionError("QAT accepted a reference (bias-carrying) checkpoint")
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "relu",
+                 "--epochs", "1", "--out-dir", d], loaders=loaders)
+        q = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--init-from", f["ckpt"], "--epochs", "1",
+                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        assert q["args"]["norm"] == "bn" and len(q["theta_ints"]) == 8
+        assert any(o["bias_max_abs"] > 0 for o in q["occupancy"])         # the folded shift reached the integers
+        state = torch.load(q["ckpt"], map_location="cpu", weights_only=False)["state_dict"]
+        assert any(k.endswith(".bias_f") for k in state)
 
 
 def test_readout_calibration_removes_output_clipping():
@@ -237,8 +279,8 @@ def test_relu_anchor_then_joint_qat_smoke():
     cal = [torch.randint(0, 16, (3, 32, 32), generator=g) for _ in range(2)]
     loaders = dict(train=data, val=data[:1], test=data[:1], cal=cal)
     with tempfile.TemporaryDirectory() as d:
-        f = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "float", "--act", "relu", "--epochs", "1",
-                 "--out-dir", d], loaders=loaders)
+        f = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "float", "--act", "relu", "--norm", "scale",
+                 "--epochs", "1", "--out-dir", d], loaders=loaders)
         assert f["tag"].endswith("_float_relu") and "thresholds_init" not in f
         q = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
                  "--out-dir", d, "--snn-T", "0", "--theta-from", "weights"], loaders=loaders)

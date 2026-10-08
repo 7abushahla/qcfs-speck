@@ -5,8 +5,9 @@
         --out results/mapping/vgg8_speck_if_L15_k4_s42.json [--n 1000] [--T 15]
 
 Runs the integer reference SNN on the calibration subset (cal1000, or its first n images), reports B_cal, B with
-margin, the static bound, the int16 state margins and the used weight range per layer, and the ladder step the
-plan prescribes for an infeasible layer. The JSON renders Table VI.
+margin, the static bound, the int16 state margins, the used weight range, the largest |bias| and the number of int8
+bias frames per step per layer, and the ladder step the plan prescribes for an infeasible layer. The JSON renders
+Table VI.
 """
 from __future__ import annotations
 
@@ -51,10 +52,12 @@ def main(argv=None):
     out = mapping(a.ckpt, images, a.T or L, k)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(out, indent=1))
-    print(f"{'layer':8} {'theta':>5} {'B_cal':>5} {'B':>4} {'B_static':>8} {'w_min':>5} {'w_max':>5} feasible")
+    print(f"{'layer':8} {'theta':>5} {'B_cal':>5} {'B':>4} {'B_static':>8} {'w_min':>5} {'w_max':>5} "
+          f"{'b_max':>5} {'frames':>6} feasible")
     for r in out["layers"]:
         print(f"{r['layer']:8} {r['theta']:5d} {r['B_cal']:5d} {r['B']:4d} {r['B_static']:8d} "
-              f"{r['used_w_min']:5d} {r['used_w_max']:5d} {'yes' if r['feasible_cal'] else 'NO'}")
+              f"{r['used_w_min']:5d} {r['used_w_max']:5d} {r.get('bias_max', 0):5d} {r.get('bias_frames', 0):6d} "
+              f"{'yes' if r['feasible_cal'] else 'NO'}")
     print(f"feasible {out['feasible']}; ladder {out['ladder']} -> {a.out}")
     return out
 

@@ -67,6 +67,10 @@ class TiedQATConv2d(nn.Conv2d):
         self.thresh_out = 1.0   # threshold of the following activation, set by set_tied_units
         self.quantize = True    # False only in the float stage and inside calibrate_thresholds' first pass
         self.adapt_q = None     # QAT: recompute theta_int from this |W| quantile at every training forward pass
+        # the per-feature bias the folded normalization leaves behind, in the layer's output units; quantized to the
+        # accumulator's integer unit rho = lambda / theta_int and delivered on the chip as a synaptic bias frame
+        # (b_int per neuron per time-step). Zero when the float stage used a scale-only normalization.
+        self.bias_f = nn.Parameter(torch.zeros(self.out_channels))
 
     @property
     def theta_int(self) -> int:
@@ -91,6 +95,10 @@ class TiedQATConv2d(nn.Conv2d):
     def scale(self) -> float:
         return self.thresh_out / (self.theta_int * self.unit_in)
 
+    def rho(self) -> float:
+        """The real value of one integer membrane unit of the following neuron, lambda / theta_int."""
+        return self.thresh_out / self.theta_int
+
     def theta_from_weights(self, q: float, cap: int | None = None) -> int:
         """The even integer threshold that puts the q-quantile of |W| at max_int (ai8x's OutputShiftLimit, with the
         power-of-two shift replaced by an even integer threshold)."""
@@ -103,14 +111,21 @@ class TiedQATConv2d(nn.Conv2d):
         s = self.scale()
         return torch.round(self.weight.detach() / s).clamp(-self.max_int, self.max_int).long()
 
+    def integer_bias(self) -> torch.Tensor:
+        """The per-feature bias in integer membrane units, b_int = round(b / rho); not clipped, the bias frame count
+        (ceil(max |b_int| / 127)) is reported by the calibration instead."""
+        return torch.round(self.bias_f.detach() / self.rho()).long()
+
     def forward(self, x):
         if not self.quantize:
-            return self._conv_forward(x, self.weight, None)
+            return self._conv_forward(x, self.weight, self.bias_f)
         if self.adapt_q is not None and self.training:
             self.theta_int = self.theta_from_weights(self.adapt_q, getattr(self, "theta_cap", None))
         s = self.scale()
         w_q = round_pass((self.weight / s).clamp(-self.max_int, self.max_int)) * s
-        return self._conv_forward(x, w_q, None)
+        r = self.rho()
+        b_q = round_pass(self.bias_f / r) * r
+        return self._conv_forward(x, w_q, b_q)
 
     def extra_repr(self):
         return super().extra_repr() + f", theta_int={self.theta_int}, max_int={self.max_int}"
@@ -266,15 +281,35 @@ def set_quantize(model: nn.Module, on: bool) -> None:
 
 @torch.no_grad()
 def fold_norms(model: nn.Module) -> nn.Module:
-    """Fold every ScaleNorm2d into the preceding TiedQATConv2d (running statistics) and leave an Identity in its slot,
-    so the state-dict keys match the norm-free deployable network."""
+    """Fold every normalization into the preceding TiedQATConv2d (running statistics) and leave an Identity in its
+    slot, so the state-dict keys match the norm-free deployable network. A ScaleNorm2d folds into the weights alone;
+    a BatchNorm2d folds its factor into the weights and its shift, beta - mean * factor, into the layer's bias, as
+    Jacob et al. fold batch norm before quantization."""
     body = model.body
     for i in range(len(body) - 1):
-        if isinstance(body[i], TiedQATConv2d) and isinstance(body[i + 1], ScaleNorm2d):
-            f = body[i + 1].factor().to(body[i].weight.device)
-            body[i].weight.mul_(f.view(-1, 1, 1, 1))
-            body[i + 1] = nn.Identity()
+        conv, norm = body[i], body[i + 1]
+        if not isinstance(conv, TiedQATConv2d):
+            continue
+        if isinstance(norm, ScaleNorm2d):
+            f = norm.factor().to(conv.weight.device)
+            conv.weight.mul_(f.view(-1, 1, 1, 1))
+        elif isinstance(norm, nn.BatchNorm2d):
+            f = (norm.weight / torch.sqrt(norm.running_var + norm.eps)).detach().to(conv.weight.device)
+            conv.weight.mul_(f.view(-1, 1, 1, 1))
+            conv.bias_f.add_((norm.bias - norm.running_mean * f).detach().to(conv.bias_f.device))
+        else:
+            continue
+        body[i + 1] = nn.Identity()
     return model
+
+
+def load_state_dict_compat(model: nn.Module, state_dict: dict) -> None:
+    """Strict load, except that a checkpoint written before the layers carried a bias may omit the bias_f entries,
+    which then stay at zero."""
+    missing, unexpected = model.load_state_dict(state_dict, strict=False)
+    missing = [k for k in missing if not k.endswith(".bias_f")]
+    if missing or unexpected:
+        raise RuntimeError(f"state dict mismatch: missing {missing}, unexpected {unexpected}")
 
 
 @torch.no_grad()
@@ -324,9 +359,11 @@ def integer_occupancy(model: nn.Module) -> list:
     for conv in (m for m in model.body if isinstance(m, TiedQATConv2d)):
         K = conv.integer_weights()
         a = K.abs().float().flatten()
+        b = conv.integer_bias()
         rows.append(dict(theta_int=conv.theta_int, max_int=conv.max_int, nonzero=float((K != 0).float().mean()),
                          max_abs=int(a.max()), q99_abs=float(torch.quantile(a, 0.99)),
-                         levels_used=int(torch.unique(K).numel())))
+                         levels_used=int(torch.unique(K).numel()),
+                         bias_max_abs=int(b.abs().max()), bias_frames=int(-(-int(b.abs().max()) // 127))))
     return rows
 
 
@@ -353,8 +390,8 @@ class SpeckVGG(nn.Module):
                                  max_int=first_max if i == 0 else 127)
             # the slot after every convolution holds ScaleNorm2d (float stage) or Identity (folded / deployable),
             # so the state-dict keys of both forms coincide apart from the norm's own entries
-            # norm: False -> Identity, True or "scale" -> ScaleNorm2d (Speck recipe), "bn" -> ordinary BatchNorm2d with
-            # mean and bias, the float reference only (it cannot be folded without a bias)
+            # norm: False -> Identity, True or "scale" -> ScaleNorm2d (bias-free ablation), "bn" -> ordinary
+            # BatchNorm2d whose shift folds into the layer's bias, delivered on the chip as a bias frame
             if norm == "bn":
                 slot = nn.BatchNorm2d(cout)
             elif norm in (True, "scale"):

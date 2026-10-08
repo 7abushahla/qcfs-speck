@@ -35,7 +35,8 @@ for _p in ("QCFS", "QCFSActQ", "common", "Speck"):
 
 from Models import init_weights_fixed  # noqa: E402
 from Models.speck import (  # noqa: E402
-    calibrate_readout, calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy, set_relu,
+    calibrate_readout, calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy,
+    load_state_dict_compat, set_relu,
     set_quantize, threshold_of, TiedQATConv2d,
 )
 from deploy.calibrate import calibrate, theta_from_budget  # noqa: E402
@@ -52,9 +53,10 @@ def parse(argv=None):
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--stage", choices=("float", "qat"), required=True)
     ap.add_argument("--init-from", default=None, help="qat: the float-stage checkpoint")
-    ap.add_argument("--norm", choices=("scale", "bn"), default="scale",
-                    help="float stage: scale = scale-only batch norm (the Speck recipe); bn = ordinary batch norm with "
-                         "mean and bias, a reference that measures what the Speck constraint costs (no QAT stage)")
+    ap.add_argument("--norm", choices=("bn", "scale"), default="bn",
+                    help="float stage: bn = batch norm, whose shift folds into a per-feature bias that the deployed "
+                         "network carries as a bias frame (the recipe); scale = scale-only normalization, the "
+                         "bias-free ablation. The qat stage takes either anchor")
     ap.add_argument("--act", choices=("qcfs", "relu"), default="qcfs",
                     help="float stage: qcfs = the QCFS activation at L from the start (progressive order, the "
                          "weights follow in the qat stage); relu = a plain float anchor, the ai8x order, with "
@@ -91,11 +93,8 @@ def parse(argv=None):
     if a.stage == "qat" and not a.init_from:
         ap.error("--stage qat needs --init-from <float checkpoint>")
     if a.stage == "qat":
-        if a.norm == "bn":
-            ap.error("--norm bn is a float-stage reference only")
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
-        if ck.get("record", {}).get("args", {}).get("norm", "scale") == "bn":
-            ap.error(f"{a.init_from} is a batch-norm reference checkpoint; its bias cannot be deployed on Speck")
+        a.norm = ck.get("record", {}).get("args", {}).get("norm", "scale")       # the anchor decides the slot type
     if a.stage == "qat":
         a.act = ck.get("record", {}).get("args", {}).get("act", "qcfs")     # the anchor decides the switch
     if a.lr is None:
@@ -222,12 +221,13 @@ def _calib_batches(train_loader, n: int = 4) -> list:
 
 
 _COMPACT = ("layer", "theta", "B_cal", "B", "B_static", "feasible_cal", "feasible_static", "state_min",
-            "state_max", "floor_margin", "sat_margin", "used_w_min", "used_w_max", "n_images", "T")
+            "state_max", "floor_margin", "sat_margin", "used_w_min", "used_w_max", "bias_max", "bias_min",
+            "bias_frames", "n_images", "T")
 
 
 def _compact(report: list) -> list:
     """The calibration report's per-layer numbers for the JSON record (the mapping table's columns)."""
-    return [{k: r[k] for k in _COMPACT} for r in report]
+    return [{k: r[k] for k in _COMPACT if k in r} for r in report]
 
 
 def _thresholds(model) -> list:
@@ -279,7 +279,7 @@ def run(argv=None, loaders=None, log=print) -> dict:
         model.to(device)
     else:
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
-        model.load_state_dict(ck["state_dict"])
+        load_state_dict_compat(model, ck["state_dict"])
         set_quantize(model, False)
         if a.act == "relu":
             # the ai8x order: the activation ranges come from the float anchor's activation statistics at the
