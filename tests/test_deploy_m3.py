@@ -140,7 +140,7 @@ def test_qat_stage_takes_theta_from_the_budget_and_reports_the_mapping():
         f = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "float", "--epochs", "1", "--out-dir", d],
                 loaders=loaders)
         q = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
-                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+                 "--out-dir", d, "--snn-T", "0", "--theta-from", "budget"], loaders=loaders)
         assert q["args"]["theta_from"] == "budget" and q["args"]["fixed_theta"] is True
         assert all(r["feasible_cal"] for r in q["calibration_at_switch"])
         assert len(q["calibration"]) == 8 and q["B_max"] == max(r["B"] for r in q["calibration"])
@@ -149,8 +149,8 @@ def test_qat_stage_takes_theta_from_the_budget_and_reports_the_mapping():
         assert m["theta_ints"] == q["theta_ints"] and len(m["layers"]) == 8 and "ladder" in m
         assert [r["B"] for r in m["layers"]] == [r["B"] for r in q["calibration"]]   # the checkpoint reproduces it
         w = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
-                 "--out-dir", d, "--snn-T", "0", "--theta-from", "weights"], loaders=loaders)
-        assert "calibration_at_switch" not in w and "feasible" in w
+                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)                       # the default is weights
+        assert w["args"]["theta_from"] == "weights" and "calibration_at_switch" not in w and "feasible" in w
 
 
 if __name__ == "__main__":

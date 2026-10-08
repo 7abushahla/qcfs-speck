@@ -70,10 +70,11 @@ def parse(argv=None):
                          "ai8x default). Lower values clip the top weights and were found harmful (handoff, Section 4)")
     ap.add_argument("--fixed-theta", action="store_true",
                     help="qat: choose theta_int once at the switch instead of at every forward pass (ai8x adapts)")
-    ap.add_argument("--theta-from", choices=("budget", "weights"), default="budget",
-                    help="qat: budget = the largest even theta_int per layer whose per-step drive on the calibration "
-                         "images stays within the 127 token budget (the integer reference SNN decides; fixed during "
-                         "fine-tuning); weights = the ai8x output-shift rule, theta_int from the weight range")
+    ap.add_argument("--theta-from", choices=("weights", "budget"), default="weights",
+                    help="qat: weights = theta_int from the weight range (quantile 1.0, integers filling int8; the rule "
+                         "under threshold scheduling); budget = the former rule, the largest even theta_int whose "
+                         "per-step offset on the calibration images stays within 127, kept as the record of why the "
+                         "offset scheme cannot host a trained network (it leaves the network at chance)")
     ap.add_argument("--cal-n", type=int, default=1000, help="qat: calibration images from cal1000 for the budget rule")
     ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")
     ap.add_argument("--loss-on", choices=("pre", "out"), default="pre",
