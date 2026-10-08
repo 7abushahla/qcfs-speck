@@ -115,3 +115,53 @@ def _convs(model):
 def ladder_step(thetas, report):
     """The plan's fallback: halve the threshold of every infeasible layer (even, at least 2)."""
     return [max(2, (t // 2) // 2 * 2) if not r["feasible_cal"] else t for t, r in zip(thetas, report)]
+
+
+def theta_from_range(model, images, T, k=None, margin_frac=0.1, margin_min=2, ceil=CEIL, floor=FLOOR, passes=3,
+                     start_quantile=1.0):
+    """Under threshold scheduling the one numerical condition is the membrane range: on the calibration images every
+    accumulated state must stay below the raised threshold (a state that reaches 32767 fires) and above the floor.
+    Start from the weight-range thresholds (quantile 1.0, integers filling int8), run the integer reference, and where
+    a layer's largest state plus one step's positive drive exceeds the ceiling (or its smallest state plus one step's
+    negative drive goes below the floor) scale that layer's theta down by the ratio, with margin, rounding to an even
+    integer; the states are linear in theta, so one pass nearly lands and two more absorb the rounding. The layers
+    that are capped lose weight resolution in that ratio; the rest keep int8. Returns (thetas, report, capped) with
+    capped the per-layer scale factor applied (1.0 where the weight-range theta fits)."""
+    from Models.speck import choose_theta_ints, freeze_theta_ints
+    from .layers import layers_from_model
+    k = int(model.pixel_bits) if k is None else k
+    choose_theta_ints(model, q=start_quantile, adapt=False)
+    convs = _convs(model)
+    theta0 = [c.theta_int for c in convs]
+    report = None
+    for _ in range(passes):
+        layers = layers_from_model(model)
+        report = calibrate(layers, images, T, k, True, margin_frac, margin_min)
+        changed = False
+        for conv, r in zip(convs, report):
+            top = r["state_max"] + r["P_max"]                      # the largest value a state can reach next step
+            bottom = r["state_min"] + r["N_min"]                    # the smallest
+            lim_top = ceil - max(margin_min, math.ceil(margin_frac * ceil))
+            lim_bottom = floor + max(margin_min, math.ceil(margin_frac * -floor))
+            f = 1.0
+            if top > lim_top:
+                f = min(f, lim_top / top)
+            if bottom < lim_bottom:
+                f = min(f, lim_bottom / bottom)
+            if f < 1.0:
+                new = int(max(2, (r["theta"] * f) // 2 * 2))
+                if new < r["theta"]:
+                    conv.theta_int = new
+                    changed = True
+        if not changed:
+            break
+    thetas = freeze_theta_ints(model)
+    layers = layers_from_model(model)
+    report = calibrate(layers, images, T, k, True, margin_frac, margin_min)
+    capped = [t / t0 for t, t0 in zip(thetas, theta0)]
+    return thetas, report, capped
+
+
+def range_ok(report, ceil=CEIL, floor=FLOOR) -> bool:
+    """Every layer's calibrated states plus one step's drive stay within the membrane range."""
+    return all(r["state_max"] + r["P_max"] < ceil and r["state_min"] + r["N_min"] > floor for r in report)

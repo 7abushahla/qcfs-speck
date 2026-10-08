@@ -39,7 +39,7 @@ from Models.speck import (  # noqa: E402
     load_state_dict_compat, set_relu,
     set_quantize, threshold_of, TiedQATConv2d,
 )
-from deploy.calibrate import calibrate, theta_from_budget  # noqa: E402
+from deploy.calibrate import calibrate, range_ok, theta_from_budget, theta_from_range  # noqa: E402
 from deploy.layers import layers_from_model  # noqa: E402
 from qcfs_equiv_models import SPECK_ARCHS, build_qcfs_equiv_model  # noqa: E402
 
@@ -72,11 +72,13 @@ def parse(argv=None):
                          "ai8x default). Lower values clip the top weights and were found harmful (handoff, Section 4)")
     ap.add_argument("--fixed-theta", action="store_true",
                     help="qat: choose theta_int once at the switch instead of at every forward pass (ai8x adapts)")
-    ap.add_argument("--theta-from", choices=("weights", "budget"), default="weights",
-                    help="qat: weights = theta_int from the weight range (quantile 1.0, integers filling int8; the rule "
-                         "under threshold scheduling); budget = the former rule, the largest even theta_int whose "
-                         "per-step offset on the calibration images stays within 127, kept as the record of why the "
-                         "offset scheme cannot host a trained network (it leaves the network at chance)")
+    ap.add_argument("--theta-from", choices=("range", "weights", "budget"), default="range",
+                    help="qat: range = theta_int from the weight range (quantile 1.0, integers filling int8), then "
+                         "capped per layer so that the calibrated membrane states fit the 16-bit range, the one "
+                         "condition under threshold scheduling (the recipe); weights = the weight range alone, no cap "
+                         "(states may exceed int16; the ANN numbers are unaffected, the chip cannot run them); "
+                         "budget = the former 127-offset rule, kept as the record of why the offset scheme cannot "
+                         "host a trained network")
     ap.add_argument("--cal-n", type=int, default=1000, help="qat: calibration images from cal1000 for the budget rule")
     ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")
     ap.add_argument("--loss-on", choices=("pre", "out"), default="pre",
@@ -101,8 +103,8 @@ def parse(argv=None):
         a.lr = 0.1 if a.stage == "float" else 0.01
     if a.snn_T is None:
         a.snn_T = a.L
-    if a.stage == "qat" and a.theta_from == "budget":
-        a.fixed_theta = True                     # the budget sets theta_int; adapting it would refill int8
+    if a.stage == "qat" and a.theta_from in ("budget", "range"):
+        a.fixed_theta = True                     # the cap sets theta_int; adapting it would refill int8
     return a
 
 
@@ -290,6 +292,11 @@ def run(argv=None, loaders=None, log=print) -> dict:
         if a.theta_from == "budget":
             rec["theta_ints_at_switch"], report = theta_from_budget(model, loaders["cal"], T=a.L, k=a.k)
             rec["calibration_at_switch"] = _compact(report)
+        elif a.theta_from == "range":
+            rec["theta_ints_at_switch"], report, rec["theta_range_factor"] = theta_from_range(
+                model, loaders["cal"], T=a.L, k=a.k)
+            rec["calibration_at_switch"] = _compact(report)
+            log(f"[{tag}] range cap factors {[round(f, 3) for f in rec['theta_range_factor']]}")
         else:
             rec["theta_ints_at_switch"] = choose_theta_ints(model, q=a.theta_quantile, cap=a.theta_cap,
                                                             adapt=not a.fixed_theta)
@@ -316,9 +323,11 @@ def run(argv=None, loaders=None, log=print) -> dict:
         rec["occupancy"] = integer_occupancy(model)
         report = calibrate(layers_from_model(model), loaders["cal"], T=a.L, k=a.k)   # the fine-tuned integers
         rec["calibration"] = _compact(report)
-        rec["feasible"] = all(r["feasible_cal"] for r in report)
+        rec["feasible"] = all(r["feasible_cal"] for r in report)        # the former offset criterion, as a record
         rec["B_max"] = max(r["B"] for r in report)
-        log(f"[{tag}] offsets B {[r['B'] for r in report]}  feasible {rec['feasible']}")
+        rec["range_ok"] = range_ok(report)                               # the condition under threshold scheduling
+        log(f"[{tag}] states max {[r['state_max'] for r in report]}  min {[r['state_min'] for r in report]}  "
+            f"within int16 {rec['range_ok']}")
         if a.snn_T:
             rec["test_snn_acc"] = snn_accuracy(model, a.mode, a.arch, a, loaders["test"], device)
     rec["elapsed_s"] = round(time.time() - t0, 1)

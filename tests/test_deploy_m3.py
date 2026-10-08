@@ -116,6 +116,21 @@ def test_theta_from_budget_makes_every_layer_feasible():
     assert [L.theta for L in layers] == thetas and net.speck_kwargs["theta_ints"] == thetas
 
 
+def test_theta_from_range_caps_only_the_layers_that_overflow():
+    from deploy.calibrate import range_ok, theta_from_range
+    net = _trained_like_net(theta=64)
+    images = [torch.randint(0, 16, (3, 32, 32)) for _ in range(3)]
+    # make the states overflow by a small ceiling, so the cap has to act on the layers that carry the most
+    thetas, report, factors = theta_from_range(net, images, T=15, ceil=2000, floor=-2000)
+    assert len(thetas) == 8 and all(t % 2 == 0 and t >= 2 for t in thetas)
+    assert range_ok(report, ceil=2000, floor=-2000), [(r["layer"], r["state_max"], r["state_min"]) for r in report]
+    assert any(f < 1.0 for f in factors) and all(0 < f <= 1.0 for f in factors)
+    # with the real range the result fits int16 and no layer is scaled up
+    net2 = _trained_like_net(theta=64)
+    thetas2, report2, factors2 = theta_from_range(net2, images, T=15)
+    assert range_ok(report2) and all(0 < f <= 1.0 for f in factors2)
+
+
 # ----------------------------------------------------------------------------- the runner and the mapping report
 def test_cal_images_are_integer_pixels():
     sys.path.insert(0, str(ROOT / "common"))
@@ -145,12 +160,16 @@ def test_qat_stage_takes_theta_from_the_budget_and_reports_the_mapping():
         assert all(r["feasible_cal"] for r in q["calibration_at_switch"])
         assert len(q["calibration"]) == 8 and q["B_max"] == max(r["B"] for r in q["calibration"])
         assert q["theta_ints"] == q["theta_ints_at_switch"]              # fixed during fine-tuning
+        assert "range_ok" in q
         m = mapping(Path(q["ckpt"]), cal, T=15, k=4)
         assert m["theta_ints"] == q["theta_ints"] and len(m["layers"]) == 8 and "ladder" in m
         assert [r["B"] for r in m["layers"]] == [r["B"] for r in q["calibration"]]   # the checkpoint reproduces it
         w = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
-                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)                       # the default is weights
-        assert w["args"]["theta_from"] == "weights" and "calibration_at_switch" not in w and "feasible" in w
+                 "--out-dir", d, "--snn-T", "0", "--theta-from", "weights"], loaders=loaders)
+        assert w["args"]["theta_from"] == "weights" and "calibration_at_switch" not in w and "range_ok" in w
+        r = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
+                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)                       # the default is range
+        assert r["args"]["theta_from"] == "range" and r["range_ok"] and len(r["theta_range_factor"]) == 8
 
 
 # ----------------------------------------------------------------------------- the per-layer integer bias
