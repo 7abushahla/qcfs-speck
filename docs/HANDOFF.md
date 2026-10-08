@@ -36,6 +36,8 @@ Two failures were found and fixed on the way, each with a regression test: calib
 
 ## 3. Running it on the Linux laptop
 
+**One command (8 October):** `bash scripts/laptop_run.sh` runs the preflight tests, the bias A/B (Section 5) and H7 (software always, the kit when connected), logs to `logs/laptop_run_<date>.log`, and prints the commit command. `EPOCHS=100` for the paper's A/B numbers, `SKIP_AB=1` for H7 alone. The manual commands below remain for single runs.
+
 ```bash
 git clone git@github.com:7abushahla/qcfs-speck.git && cd qcfs-speck
 nvidia-smi                                   # driver 525 or newer runs the CUDA 12 wheels below
