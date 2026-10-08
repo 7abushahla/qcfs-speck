@@ -17,19 +17,23 @@ SEEDS="${SEEDS:-42 43 44}"
 EPOCHS="${EPOCHS:-20}"
 L="${L:-15}"
 WORKERS="${WORKERS:-4}"
+PY="${PY:-python}"                     # the training interpreter; laptop_run.sh passes the venv's
+set -o pipefail
 mkdir -p logs
+FAILED=0
 for arch in $ARCHS; do
   for seed in $SEEDS; do
     for norm in scale bn; do
       tag="${arch}_if_L${L}_k4_s${seed}_float"; [[ $norm == bn ]] && tag="${tag}_bnref"
       if [[ -f "results/train/${tag}.json" ]]; then echo "[skip] $tag"; continue; fi
       echo "[run] $tag"
-      python scripts/train_speck.py --arch "$arch" --mode if --L "$L" --seed "$seed" --stage float \
+      "$PY" scripts/train_speck.py --arch "$arch" --mode if --L "$L" --seed "$seed" --stage float \
         --norm "$norm" --epochs "$EPOCHS" --workers "$WORKERS" 2>&1 | grep -v "SNN eval" | tee "logs/${tag}.log"
+      [[ -f "results/train/${tag}.json" ]] || { echo "[FAIL] $tag (no result written)"; FAILED=1; }
     done
   done
 done
-python - <<'PY'
+"$PY" - <<'PY'
 import json, glob, statistics as st
 rows = {}
 for f in sorted(glob.glob("results/train/*_float*.json")):
@@ -41,3 +45,4 @@ for (arch, arm), v in sorted(rows.items()):
     sd = lambda a: st.stdev(a) if len(a) > 1 else 0.0
     print(f"{arch:12} {arm:12} {len(v):>2} {st.mean(va):9.2f} {sd(va):7.2f} {st.mean(te):10.2f} {sd(te):8.2f}")
 PY
+[[ $FAILED -eq 0 ]]

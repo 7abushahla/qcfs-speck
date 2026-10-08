@@ -41,7 +41,7 @@ if [[ "${SKIP_AB:-0}" == 1 ]]; then
     echo "== 2. A/B skipped"
 else
     echo "== 2. A/B bias (EPOCHS=${EPOCHS:-20})"
-    PATH="$(dirname "$(readlink -f "$TRAIN_PY")"):$PATH" bash scripts/ab_bias.sh || FAILED+=(ab_bias)
+    PY="$TRAIN_PY" bash scripts/ab_bias.sh || FAILED+=(ab_bias)
 fi
 
 # ---------------------------------------------------------------- 3. H7
