@@ -34,3 +34,14 @@ def fold_first_layer(w_int: torch.Tensor, k: int) -> torch.Tensor:
         raise ValueError(f"folded first-layer kernel reaches {peak}, above int8; "
                          f"first-layer integers must lie within +-{MAX_FIRST_LAYER_INT(k)} at k = {k}")
     return out
+
+
+def planes_from_image(img: torch.Tensor, k: int) -> torch.Tensor:
+    """[3, H, W] k-bit pixels to the [3k, H, W] bit-plane count tensor (0 or 1 per plane), plane c*k + b = bit b of
+    channel c. One time-step of bitplane_events, as a tensor; the same every step under direct encoding."""
+    img = img.long()
+    if int(img.min()) < 0 or int(img.max()) > 2 ** k - 1:
+        raise ValueError(f"pixels must be in 0..{2 ** k - 1} for k = {k}")
+    c, h, w = img.shape
+    planes = torch.stack([(img[ch] >> b) & 1 for ch in range(c) for b in range(k)], dim=0)
+    return planes.reshape(c * k, h, w)

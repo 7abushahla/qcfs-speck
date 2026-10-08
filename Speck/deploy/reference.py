@@ -1,0 +1,96 @@
+"""The integer reference SNN: the QCFS rule, step by step, on the integer layers.
+
+reference      the ordinary converted SNN under direct encoding, m = v + K x, s = H(m - Theta), v = m - s Theta,
+               v(0) = Theta / 2, one spike at most per step; the per-step target of the arm-and-check schedule
+represented_counts   the completion target: integrate the whole window, then count,
+               c = clip(floor(I / Theta + 1/2), 0, T), the represented ANN on the integer grid
+float_snn_counts     the float QCFS SNN (SpikingJelly pipeline) read layer by layer, for gate G-B
+"""
+from __future__ import annotations
+
+import torch
+import torch.nn.functional as F
+
+from .encoding import planes_from_image
+
+
+def sum_pool(s: torch.Tensor, p: int) -> torch.Tensor:
+    """[c, h, w] spike counts -> [c, h/p, w/p] summed counts (sum pooling, what the chip does)."""
+    return F.avg_pool2d(s.double()[None], p)[0] * (p * p)
+
+
+def _input(layers, img, k, planes):
+    return planes_from_image(img, k).double() if planes else img.double()
+
+
+def reference(layers, img, T, k=4, planes=True):
+    """Returns spikes[l][t] (LongTensor, 0/1), states[l][t] (LongTensor), pos[l][t] (positive-only contributions)."""
+    spikes = [[None] * T for _ in layers]
+    states = [[None] * T for _ in layers]
+    pos = [[None] * T for _ in layers]
+    v = [torch.full(L.shape, float(L.v0), dtype=torch.float64) for L in layers]
+    x0 = _input(layers, img, k, planes)
+    for t in range(T):
+        x = x0
+        for l, L in enumerate(layers):
+            I = L.conv(x)
+            pos[l][t] = L.conv_pos(x)
+            m = v[l] + I
+            s = (m >= L.theta).double()
+            v[l] = m - s * L.theta
+            spikes[l][t], states[l][t] = s.long(), v[l].long()
+            x = sum_pool(s, L.pool_after) if L.pool_after > 1 else s
+    return spikes, states, pos
+
+
+def output_counts(spikes_last) -> torch.Tensor:
+    return torch.stack(spikes_last).sum(0)
+
+
+def predict(spikes_last) -> int:
+    """argmax of the output counts over the window; a tie among the top counts is -1 (no decision)."""
+    c = output_counts(spikes_last).flatten()
+    top = int(c.max())
+    winners = (c == top).nonzero().flatten()
+    return int(winners[0]) if len(winners) == 1 else -1
+
+
+def represented_counts(layers, img, T, k=4, planes=True):
+    """Window counts per layer under integrate-then-count: layer 0 integrates T steps of the constant input, every
+    later layer integrates the pooled window counts of the layer before, and each counts clip(floor(I/Theta + 1/2), 0, T)."""
+    x = _input(layers, img, k, planes) * T
+    out = []
+    for L in layers:
+        I = L.conv(x)
+        c = torch.clamp(torch.floor(I / L.theta + 0.5), 0, T)
+        out.append(c.long())
+        x = sum_pool(c, L.pool_after) if L.pool_after > 1 else c
+    return out
+
+
+@torch.no_grad()
+def float_snn_counts(model, img, T, k=4):
+    """The float QCFS SNN of the SpikingJelly pipeline on the k-bit image, spikes per layer and step as 0/1 tensors."""
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    for p in ("QCFS", "common"):
+        if str(root / p) not in sys.path:
+            sys.path.insert(0, str(root / p))
+    from qcfs_snn_pipeline import canonical_snn_from_if_model
+    from sj_compat import ScaledNeuronSJ, reset_net
+    from input_quant import INPUT_SCALE
+    snn = canonical_snn_from_if_model(model, torch.device("cpu"), arch="vgg8_speck" if len(model.layer_specs()) == 8
+                                      else "vgg16_speck")
+    neurons = [m for m in snn.modules() if isinstance(m, ScaledNeuronSJ)]
+    rec = [[] for _ in neurons]
+    hooks = [n.register_forward_hook(lambda m, i, o, j=j: rec[j].append((o > 0).long()[0])) for j, n in enumerate(neurons)]
+    reset_net(snn)
+    x = img.float()[None] * INPUT_SCALE(k)
+    try:
+        for _ in range(T):
+            snn(x)
+    finally:
+        for h in hooks:
+            h.remove()
+    return rec

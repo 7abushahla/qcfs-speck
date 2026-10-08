@@ -1,0 +1,109 @@
+"""Token offsets per layer from the integer reference, and the budget rule for the integer threshold.
+
+For every layer the arm-and-check offset must exceed v(t-1) + P(t) - Theta on every neuron and step, P being the
+positive-only contributions of the step (docs/arm-and-check-tokens.pdf). B_cal is that maximum over the calibration
+images plus one, B adds the margin max(2, ceil(0.1 B_cal)), and the synaptic regime needs B <= 127. B_static is the
+weight-only bound of the lemma. The per-step drive is linear in Theta, so the threshold a layer can afford follows
+from one reference run: that is theta_from_budget.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import torch
+
+from .layers import Layer
+from .reference import reference
+
+FLOOR, CEIL, SYNAPTIC = -32768, 32767, 127
+
+
+def _amp_in(layers, l):
+    """Largest input count per step: 1 for bit planes and plain spikes, 4 after a 2 by 2 sum pool."""
+    return 1 if l == 0 or layers[l - 1].pool_after == 1 else layers[l - 1].pool_after ** 2
+
+
+def calibrate(layers, images, T, k=4, planes=True, margin_frac=0.1, margin_min=2):
+    """Per layer: B_cal, B, B_static, state extremes, used weight range, feasibility under B <= 127."""
+    n = len(layers)
+    worst = [(-math.inf, None)] * n
+    vmin = [math.inf] * n
+    vmax = [-math.inf] * n
+    for i, img in enumerate(images):
+        spikes, states, pos = reference(layers, img, T, k, planes)
+        for l, L in enumerate(layers):
+            for t in range(T):
+                vprev = states[l][t - 1].double() if t else torch.full(L.shape, float(L.v0), dtype=torch.float64)
+                val = float((vprev + pos[l][t] - L.theta).max())
+                if val > worst[l][0]:
+                    worst[l] = (val, (i, t))
+                vmin[l] = min(vmin[l], float(states[l][t].min()))
+                vmax[l] = max(vmax[l], float(states[l][t].max()))
+    out = []
+    for l, L in enumerate(layers):
+        amp = _amp_in(layers, l)
+        wpos = L.w.clamp(min=0).double().sum(dim=(1, 2, 3))
+        wneg = L.w.clamp(max=0).double().sum(dim=(1, 2, 3))
+        P_max, N_min = amp * float(wpos.max()), amp * float(wneg.min())
+        V_max, V_min = float(L.v0), float(L.v0)
+        for _ in range(1, T):
+            V_max = max(L.theta - 1, V_max + P_max - L.theta)
+            V_min = min(0.0, V_min + N_min)
+        B_cal = int(math.floor(worst[l][0])) + 1
+        B = B_cal + max(margin_min, math.ceil(margin_frac * B_cal))
+        B_static = int(V_max + P_max - L.theta + 1)
+        out.append(dict(
+            layer=L.name, theta=L.theta, v0=L.v0, cin=L.cin, cout=L.cout, k=L.k, pool_after=L.pool_after,
+            used_w_min=int(L.w.min()), used_w_max=int(L.w.max()),
+            bound_cal=worst[l][0], at_image_step=worst[l][1], B_cal=B_cal, B=B,
+            P_max=P_max, N_min=N_min, V_max=V_max, V_min=V_min, B_static=B_static,
+            state_min=int(vmin[l]), state_max=int(vmax[l]),
+            floor_margin=int(vmin[l] - B - FLOOR),            # armed state u = v - B must stay above the floor
+            sat_margin=int(CEIL - (vmax[l] + P_max)),         # checked state plus one step's drive within int16
+            feasible_cal=B <= SYNAPTIC, feasible_static=B_static <= SYNAPTIC,
+            n_images=len(images), T=T))
+    return out
+
+
+def theta_from_budget(model, images, T, k=None, margin_frac=0.1, margin_min=2, budget=SYNAPTIC, passes=3,
+                      start_quantile=1.0):
+    """Choose each layer's even integer threshold as the largest that keeps its calibrated offset within the budget.
+
+    Starts from the no-clipping threshold (choose_theta_ints at quantile 1.0, the weights fill int8 without clipping),
+    measures B per layer on the calibration images, scales each theta by (budget - margin) / B since the drive is
+    linear in theta, rounds down to an even integer, and repeats to absorb the rounding of the integer weights.
+    Writes the thresholds into the model and returns (thetas, calibration report at the chosen thetas).
+    """
+    from Models.speck import choose_theta_ints, freeze_theta_ints
+    from .layers import layers_from_model
+    k = int(model.pixel_bits) if k is None else k
+    thetas = choose_theta_ints(model, q=start_quantile, adapt=False)
+    report = None
+    for _ in range(passes):
+        layers = layers_from_model(model)
+        report = calibrate(layers, images, T, k, True, margin_frac, margin_min)
+        changed = False
+        for conv_spec, r in zip(_convs(model), report):
+            if r["B"] > budget:
+                target = budget - max(margin_min, math.ceil(margin_frac * budget))
+                new = int(max(2, (r["theta"] * target / max(r["B_cal"], 1)) // 2 * 2))
+                if new < r["theta"]:
+                    conv_spec.theta_int = new
+                    changed = True
+        if not changed:
+            break
+    thetas = freeze_theta_ints(model)
+    layers = layers_from_model(model)
+    report = calibrate(layers, images, T, k, True, margin_frac, margin_min)
+    return thetas, report
+
+
+def _convs(model):
+    from Models.speck import TiedQATConv2d
+    return [m for m in model.body if isinstance(m, TiedQATConv2d)]
+
+
+def ladder_step(thetas, report):
+    """The plan's fallback: halve the threshold of every infeasible layer (even, at least 2)."""
+    return [max(2, (t // 2) // 2 * 2) if not r["feasible_cal"] else t for t, r in zip(thetas, report)]
