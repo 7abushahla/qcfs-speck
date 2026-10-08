@@ -1,0 +1,8 @@
+[vgg8_speck_if_L15_k4_s42_qat] theta_ints [222, 134, 672, 202, 1778, 318, 3470, 62]  val before fine-tuning 38.66
+[vgg8_speck_if_L15_k4_s42_qat] 5 epochs at lr 0.01 on cuda
+  epoch 1/5  loss 1.7319  train 33.34  val 41.34 (linear logits 55.46)  (5s)
+  epoch 2/5  loss 1.6516  train 34.60  val 40.62 (linear logits 52.12)  (4s)
+  epoch 3/5  loss 1.5891  train 34.93  val 36.62 (linear logits 57.26)  (4s)
+  epoch 4/5  loss 1.5298  train 35.54  val 37.30 (linear logits 60.06)  (4s)
+  epoch 5/5  loss 1.4925  train 36.16  val 36.98 (linear logits 60.62)  (4s)
+[vgg8_speck_if_L15_k4_s42_qat] best val 41.34 (epoch 1), test 41.93, SNN T=15 45.63 -> results/train_smoke_q1/vgg8_speck_if_L15_k4_s42_qat.pth

@@ -1,0 +1,128 @@
+{
+ "tag": "vgg8_speck_if_L15_k4_s42_float",
+ "stage": "float",
+ "args": {
+  "arch": "vgg8_speck",
+  "mode": "if",
+  "L": 15,
+  "k": 4,
+  "seed": 42,
+  "stage": "float",
+  "init_from": null,
+  "norm": "scale",
+  "epochs": 10,
+  "lr": 0.1,
+  "wd": 0.0005,
+  "batch_size": 128,
+  "workers": 4,
+  "det": false,
+  "theta_quantile": 0.95,
+  "fixed_theta": false,
+  "theta_cap": null,
+  "loss_on": "pre",
+  "logit_scale": 0.0,
+  "max_steps_per_epoch": null,
+  "snn_T": 15,
+  "out_dir": "results/train_smoke",
+  "data_root": null
+ },
+ "device": "cuda",
+ "torch": "2.10.0+cu128",
+ "thresholds_init": [
+  2.9511773586273193,
+  3.0347816944122314,
+  2.808088779449463,
+  2.7141597270965576,
+  2.620455503463745,
+  2.601245403289795,
+  2.4768621921539307,
+  2.6148414611816406
+ ],
+ "best_val_acc": 39.26,
+ "best_epoch": 10,
+ "curve": [
+  {
+   "epoch": 1,
+   "loss": 2.2146524101257326,
+   "train_acc": 16.3,
+   "val_acc": 23.54,
+   "val_acc_linear": 24.78
+  },
+  {
+   "epoch": 2,
+   "loss": 2.1269082272847495,
+   "train_acc": 19.78,
+   "val_acc": 24.58,
+   "val_acc_linear": 24.68
+  },
+  {
+   "epoch": 3,
+   "loss": 2.0712826814863416,
+   "train_acc": 22.482222222222223,
+   "val_acc": 21.9,
+   "val_acc_linear": 22.58
+  },
+  {
+   "epoch": 4,
+   "loss": 1.9716910430908203,
+   "train_acc": 25.935555555555556,
+   "val_acc": 32.4,
+   "val_acc_linear": 33.08
+  },
+  {
+   "epoch": 5,
+   "loss": 1.8830149290720621,
+   "train_acc": 28.642222222222223,
+   "val_acc": 32.7,
+   "val_acc_linear": 37.5
+  },
+  {
+   "epoch": 6,
+   "loss": 1.8093043185340034,
+   "train_acc": 30.744444444444444,
+   "val_acc": 25.8,
+   "val_acc_linear": 35.48
+  },
+  {
+   "epoch": 7,
+   "loss": 1.7430301815032958,
+   "train_acc": 31.906666666666666,
+   "val_acc": 26.14,
+   "val_acc_linear": 35.24
+  },
+  {
+   "epoch": 8,
+   "loss": 1.6831271584404839,
+   "train_acc": 33.275555555555556,
+   "val_acc": 26.84,
+   "val_acc_linear": 40.38
+  },
+  {
+   "epoch": 9,
+   "loss": 1.6237629255294799,
+   "train_acc": 34.53333333333333,
+   "val_acc": 38.5,
+   "val_acc_linear": 54.28
+  },
+  {
+   "epoch": 10,
+   "loss": 1.574138411394755,
+   "train_acc": 35.8,
+   "val_acc": 39.26,
+   "val_acc_linear": 56.32
+  }
+ ],
+ "test_acc": 40.2,
+ "thresholds": [
+  1.1090422868728638,
+  1.1766444444656372,
+  1.2409535646438599,
+  0.9624558687210083,
+  1.3920451402664185,
+  0.8794611096382141,
+  1.6902085542678833,
+  2.6148414611816406
+ ],
+ "elapsed_s": 48.3,
+ "ckpt": "results/train_smoke/vgg8_speck_if_L15_k4_s42_float.pth"
+}

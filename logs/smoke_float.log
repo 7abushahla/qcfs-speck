@@ -1,0 +1,12 @@
+[vgg8_speck_if_L15_k4_s42_float] 10 epochs at lr 0.1 on cuda
+  epoch 1/10  loss 2.2147  train 16.30  val 23.54 (linear logits 24.78)  (6s)
+  epoch 2/10  loss 2.1269  train 19.78  val 24.58 (linear logits 24.68)  (4s)
+  epoch 3/10  loss 2.0713  train 22.48  val 21.90 (linear logits 22.58)  (4s)
+  epoch 4/10  loss 1.9717  train 25.94  val 32.40 (linear logits 33.08)  (5s)
+  epoch 5/10  loss 1.8830  train 28.64  val 32.70 (linear logits 37.50)  (5s)
+  epoch 6/10  loss 1.8093  train 30.74  val 25.80 (linear logits 35.48)  (5s)
+  epoch 7/10  loss 1.7430  train 31.91  val 26.14 (linear logits 35.24)  (5s)
+  epoch 8/10  loss 1.6831  train 33.28  val 26.84 (linear logits 40.38)  (4s)
+  epoch 9/10  loss 1.6238  train 34.53  val 38.50 (linear logits 54.28)  (5s)
+  epoch 10/10  loss 1.5741  train 35.80  val 39.26 (linear logits 56.32)  (5s)
+[vgg8_speck_if_L15_k4_s42_float] best val 39.26 (epoch 10), test 40.20 -> results/train_smoke/vgg8_speck_if_L15_k4_s42_float.pth
