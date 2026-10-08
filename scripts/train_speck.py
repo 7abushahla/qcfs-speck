@@ -50,6 +50,9 @@ def parse(argv=None):
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--stage", choices=("float", "qat"), required=True)
     ap.add_argument("--init-from", default=None, help="qat: the float-stage checkpoint")
+    ap.add_argument("--norm", choices=("scale", "bn"), default="scale",
+                    help="float stage: scale = scale-only batch norm (the Speck recipe); bn = ordinary batch norm with "
+                         "mean and bias, a reference that measures what the Speck constraint costs (no QAT stage)")
     ap.add_argument("--epochs", type=int, default=300)
     ap.add_argument("--lr", type=float, default=None, help="default 0.1 (float), 0.01 (qat)")
     ap.add_argument("--wd", type=float, default=5e-4)
@@ -74,6 +77,12 @@ def parse(argv=None):
     a = ap.parse_args(argv)
     if a.stage == "qat" and not a.init_from:
         ap.error("--stage qat needs --init-from <float checkpoint>")
+    if a.stage == "qat":
+        if a.norm == "bn":
+            ap.error("--norm bn is a float-stage reference only")
+        ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
+        if ck.get("record", {}).get("args", {}).get("norm", "scale") == "bn":
+            ap.error(f"{a.init_from} is a batch-norm reference checkpoint; its bias cannot be deployed on Speck")
     if a.lr is None:
         a.lr = 0.1 if a.stage == "float" else 0.01
     if a.snn_T is None:
@@ -207,11 +216,11 @@ def run(argv=None, loaders=None, log=print) -> dict:
         tr, va, te = get_speck_cifar10_loaders(a.k, a.batch_size, a.workers, g,
                                                Path(a.data_root) if a.data_root else None)
         loaders = dict(train=tr, val=va, test=te)
-    tag = f"{a.arch}_{a.mode}_L{a.L}_k{a.k}_s{a.seed}_{a.stage}"
+    tag = f"{a.arch}_{a.mode}_L{a.L}_k{a.k}_s{a.seed}_{a.stage}" + ("_bnref" if a.norm == "bn" else "")
     out_dir = Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    model = build_qcfs_equiv_model(a.arch, a.mode, L=a.L, num_classes=10, k=a.k, norm=True)
+    model = build_qcfs_equiv_model(a.arch, a.mode, L=a.L, num_classes=10, k=a.k, norm=a.norm)
     rec = dict(tag=tag, stage=a.stage, args=vars(a), device=str(device), torch=torch.__version__)
 
     if a.stage == "float":

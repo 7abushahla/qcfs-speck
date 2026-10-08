@@ -70,7 +70,7 @@ def build_qcfs_equiv_model(
     k: int = 4,
     theta_ints=None,
     dropout: float | None = None,
-    norm: bool = False,
+    norm: bool | str = False,
 ):
     """
     Build one CIFAR model: QCFS IF path or Matched QAT path.

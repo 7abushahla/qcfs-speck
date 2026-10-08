@@ -33,7 +33,7 @@ qcfs-speck/
 ├── results/         aggregated results; rung1/ holds the measured identity tables
 ├── tests/           unit tests (python -m pytest tests/ -q)
 ├── data/            CIFAR-10 (gitignored) and the fixed subset index files
-├── docs/            cluster guide, arm-and-check token proof
+├── docs/            cluster guide, arm-and-check token proof, HANDOFF.md
 ├── environment.yml          training env, conda route
 └── requirements-train.txt   training env, pip route
 ```

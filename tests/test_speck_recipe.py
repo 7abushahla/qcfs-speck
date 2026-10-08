@@ -166,6 +166,31 @@ def test_paired_realizations_identical_through_the_recipe():
     assert all(torch.equal(a, b) for a, b in zip(out[0][2], out[1][2]))
 
 
+def test_reference_norm_is_ordinary_batch_norm():
+    # the reference float network keeps batch norm's mean and bias: it measures what the Speck constraint costs
+    net = build_qcfs_equiv_model("vgg8_speck", "if", L=15, k=4, norm="bn")
+    assert sum(isinstance(m, nn.BatchNorm2d) for m in net.modules()) == 8
+    assert not any(isinstance(m, ScaleNorm2d) for m in net.modules())
+    net(torch.rand(2, 3, 32, 32)).sum().backward()
+
+
+def test_qat_stage_refuses_a_batch_norm_checkpoint():
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    data = [(torch.rand(4, 3, 32, 32), torch.randint(0, 10, (4,)))]
+    loaders = dict(train=data, val=data, test=data)
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--epochs", "1",
+                 "--out-dir", d], loaders=loaders)
+        try:
+            run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--init-from", f["ckpt"], "--epochs", "1",
+                 "--out-dir", d], loaders=loaders)
+        except SystemExit:
+            return
+    raise AssertionError("QAT accepted a reference (bias-carrying) checkpoint")
+
+
 # ----------------------------------------------------------------------------- the runner, both stages
 def test_two_stage_runner_smoke(tmp_path=None):
     import tempfile

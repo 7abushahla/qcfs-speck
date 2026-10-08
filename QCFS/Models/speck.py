@@ -173,7 +173,7 @@ def calibrate_thresholds(model: nn.Module, x: torch.Tensor, q: float = 0.99, swe
     # ScaleNorm2d must normalize with batch statistics here: its running mean square is still at its initial value,
     # and with it the thresholds would be calibrated to an unnormalized, decaying signal
     for m in model.modules():
-        if isinstance(m, ScaleNorm2d):
+        if isinstance(m, (ScaleNorm2d, nn.BatchNorm2d)):
             m.train()
     convs = [m for m in model.body if isinstance(m, TiedQATConv2d)]
     acts = _activations(model)
@@ -322,7 +322,15 @@ class SpeckVGG(nn.Module):
                                  max_int=first_max if i == 0 else 127)
             # the slot after every convolution holds ScaleNorm2d (float stage) or Identity (folded / deployable),
             # so the state-dict keys of both forms coincide apart from the norm's own entries
-            mods.extend([conv, ScaleNorm2d(cout) if norm else nn.Identity(), make_act(L, thresh)])
+            # norm: False -> Identity, True or "scale" -> ScaleNorm2d (Speck recipe), "bn" -> ordinary BatchNorm2d with
+            # mean and bias, the float reference only (it cannot be folded without a bias)
+            if norm == "bn":
+                slot = nn.BatchNorm2d(cout)
+            elif norm in (True, "scale"):
+                slot = ScaleNorm2d(cout)
+            else:
+                slot = nn.Identity()
+            mods.extend([conv, slot, make_act(L, thresh)])
             if dropout and not last:
                 mods.append(nn.Dropout(dropout))
             specs.append(dict(name=name, cin=cin, cout=cout, k=ksize, stride=1, pad=pad, in_hw=hw, out_hw=out_hw,
