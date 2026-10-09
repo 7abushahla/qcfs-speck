@@ -4,6 +4,7 @@
 #   bash scripts/qat_batch.sh                                  # six runs from the scale-only (bias-free) anchors
 #   ANCHOR=bnref bash scripts/qat_batch.sh                     # from the batch-norm anchors: the folded bias is carried
 #   ARCHS=vgg8_speck SEEDS="42" EPOCHS=5 bash scripts/qat_batch.sh
+#   L=255 INIT_L=15 ANCHOR=bnref OUT=results/train_l255 bash scripts/qat_batch.sh   # another rung from the same anchors
 # Outputs results/train/<arch>_if_L15_k4_s<seed>_qat[_bnref].{json,pth}, logs/<tag>.log; skips runs whose JSON exists.
 set -u -o pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -12,6 +13,8 @@ ARCHS="${ARCHS:-vgg8_speck vgg16_speck}"
 SEEDS="${SEEDS:-42 43 44}"
 EPOCHS="${EPOCHS:-20}"
 L="${L:-15}"
+INIT_L="${INIT_L:-$L}"               # the anchor's L (a ReLU anchor serves every L: INIT_L=15 L=255)
+CAL_N="${CAL_N:-1000}"
 WORKERS="${WORKERS:-4}"
 THETA_FROM="${THETA_FROM:-range}"
 ANCHOR="${ANCHOR:-scale}"                 # scale (bias-free anchor, no suffix) or bnref (batch-norm anchor, _bnref)
@@ -22,14 +25,14 @@ mkdir -p logs
 FAILED=0
 for arch in $ARCHS; do
   for seed in $SEEDS; do
-    init="results/train/${arch}_if_L${L}_k4_s${seed}_float${SFX}.pth"
+    init="results/train/${arch}_if_L${INIT_L}_k4_s${seed}_float${SFX}.pth"
     tag="${arch}_if_L${L}_k4_s${seed}_qat${SFX}"
     [[ -f "$init" ]] || { echo "[FAIL] $tag: $init missing"; FAILED=1; continue; }
     mkdir -p "$OUT"
     if [[ -f "$OUT/${tag}.json" ]]; then echo "[skip] $tag"; continue; fi
     echo "[run] $tag ($EPOCHS epochs, theta from $THETA_FROM) -> $OUT"
     "$PY" scripts/train_speck.py --arch "$arch" --mode if --L "$L" --seed "$seed" --stage qat --init-from "$init" \
-      --epochs "$EPOCHS" --workers "$WORKERS" --theta-from "$THETA_FROM" --out-dir "$OUT" 2>&1 | grep -v "SNN eval" | tee "logs/${tag}.log"
+      --epochs "$EPOCHS" --workers "$WORKERS" --theta-from "$THETA_FROM" --cal-n "$CAL_N" --out-dir "$OUT" 2>&1 | grep -v "SNN eval" | tee "logs/${tag}.log"
     [[ -f "$OUT/${tag}.json" ]] || { echo "[FAIL] $tag (no result written)"; FAILED=1; }
   done
 done
