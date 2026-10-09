@@ -36,12 +36,20 @@ RAISED, FLOOR = 32767, -32768
 REG_LO, REG_HI, REG_STRIDE = 1546, 1547, 256
 
 
-def neuron_address(x, y, f):
-    a = f << 10
+def neuron_address(x, y, f, nout=16, h=32):
+    """The chip's neuron memory address, measured on the kit (9 October, clean sweeps on 16 to 64 features and 1x1 to
+    32x32 maps): the position is the bit interleave of x (even bits) and y (odd bits), five bits each; the feature
+    index sits above a field of 14 - fb position bits with fb = max(4, bits(nout - 1)), and the position bits that do
+    not fit go above bit 14. So the stride per feature is 1024 up to 16 features, 512 up to 32, 256 up to 64, on every
+    map size. samna's `neurons_initial_value` does not follow this packing beyond 16 features (it uses f << 10), so a
+    layer's initial value must be uniform over its features. `h` is kept for the signature; it does not enter."""
+    pos = 0
     for i in range(5):
-        a |= ((x >> i) & 1) << (2 * i)
-        a |= ((y >> i) & 1) << (2 * i + 1)
-    return a
+        pos |= ((x >> i) & 1) << (2 * i)
+        pos |= ((y >> i) & 1) << (2 * i + 1)
+    fb = max(4, (nout - 1).bit_length())
+    low = 14 - fb
+    return ((pos >> low) << 14) | (f << low) | (pos & ((1 << low) - 1))
 
 
 def reg_events(core, theta):
