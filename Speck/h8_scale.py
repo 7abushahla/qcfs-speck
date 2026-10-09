@@ -371,6 +371,131 @@ def part_E(out, T=8, n_events=40, theta=12, gap=0.05):
     ch.close()
 
 
+def part_F(out, T=4, n_events=700, theta=20):
+    """Which neurons differ after a pause, and two orderings. 'dup': the last check event repeated once before the
+    raise, so the core's held event is released at theta. 'barrier': a ReadNeuronValue reply awaited after every
+    phase instead of a timed pause (exact if reads are ordered behind the core's queue)."""
+    ch = Chain([(8, 16)], 32, theta, seed=6)
+    rng = np.random.default_rng(6)
+    cin = ch.specs[0][0]
+    frame = [spike(0, cin, x, y) for x, y in lattice(32)]
+    probe = samna.speck2f.event.ReadNeuronValue(); probe.layer, probe.address = 0, neuron_address(0, 0, 0)
+
+    def barrier(timeout=2.0):
+        t0 = time.time()
+        ch.inbuf.write([probe])
+        while time.time() - t0 < timeout:
+            for e in ch.outbuf.get_events():
+                if isinstance(e, samna.speck2f.event.NeuronValue):
+                    return time.time() - t0
+                if isinstance(e, samna.speck2f.event.Spike):
+                    held.append(e)
+            time.sleep(0.001)
+        return None
+
+    F_ = dict(map="32x32x16", theta=theta, events_per_step=n_events, variants={})
+    for variant in ("pause", "dup", "barrier"):
+        ch.reset()
+        v = [torch.full((16, 32, 32), float(theta // 2), dtype=torch.float64)]
+        rows = []
+        for t in range(T):
+            evs = burst(rng, 8, 32, n_events)
+            ref_s, v = reference_step(ch, v, counts_of(evs, 8, 32))
+            ch.outbuf.get_events()
+            held = []
+            waits = []
+            data = [spike(0, c, x, y) for c, x, y in evs]
+            if variant == "barrier":
+                ch.inbuf.write(data); waits.append(barrier())
+                ch.inbuf.write(reg_events(0, theta) + frame); waits.append(barrier())
+                ch.inbuf.write(reg_events(0, RAISED))
+            else:
+                tail = [frame[-1]] if variant == "dup" else []
+                ch.inbuf.write(data); time.sleep(0.05)
+                ch.inbuf.write(reg_events(0, theta) + frame + tail); time.sleep(0.05)
+                ch.inbuf.write(reg_events(0, RAISED))
+            cnt, _ = ch.collect(0.6)
+            for e in held:
+                if e.layer == 0 and e.feature < 16:
+                    cnt[0][e.feature, e.y, e.x] += 1
+            st = ch.read_states()
+            bad = np.argwhere((cnt[0] != ref_s[0].numpy()) | (st[0] != v[0].numpy()))
+            rows.append(dict(step=t, spikes=int(cnt[0].sum()), ref=int(ref_s[0].sum()), n_bad=int(len(bad)),
+                             bad=[dict(f=int(f), y=int(y), x=int(x), chip=[int(cnt[0][f, y, x]), int(st[0][f, y, x])], ref=[int(ref_s[0][f, y, x]), int(v[0][f, y, x])]) for f, y, x in bad[:4]],
+                             barrier_wait_s=waits))
+            print("F", variant, rows[-1])
+        F_["variants"][variant] = dict(steps=rows, pass_=all(r["n_bad"] == 0 for r in rows))
+    out["F_tail_and_barrier"] = F_
+    print("F exact:", {k: r["pass_"] for k, r in F_["variants"].items()})
+    ch.close()
+
+
+def part_G(out, theta=20):
+    """The chip's state at the int16 limits under the raised threshold: does a state reaching 32767 fire once and
+    subtract 32767 (soft reset at the raised value), and does threshold_low clamp the state? One 6x6 layer, one data
+    channel with weight +100 on feature 0 and -100 on feature 1, driven at the corner so neuron (0,0) alone moves."""
+    import torch.nn as nn
+    from sinabs.backend.dynapcnn import DynapcnnNetwork
+    from sinabs.layers import IAFSqueeze
+    conv = nn.Conv2d(2, 2, 3, bias=False)
+    conv.weight.data.zero_(); conv.weight.data[0, 0] = 100.0; conv.weight.data[1, 0] = -100.0
+    net = DynapcnnNetwork(nn.Sequential(conv, IAFSqueeze(batch_size=1, spike_threshold=float(theta), min_v_mem=float(FLOOR))),
+                          input_shape=(2, 6, 6), dvs_input=False, discretize=False)
+
+    def modify(cfg):
+        lyr = cfg.cnn_layers[0]
+        lyr.neurons_initial_value = np.full((2, 4, 4), 0).tolist()
+        lyr.threshold_high, lyr.threshold_low = RAISED, -2000
+        lyr.return_to_zero, lyr.leak_enable, lyr.monitor_enable = False, False, True
+        return cfg
+
+    net.to(DEVICE, monitor_layers=[0], config_modifier=modify, chip_layers_ordering=[0])
+    inbuf, outbuf, dk = net.samna_input_buffer, net.samna_output_buffer, net.samna_device
+    time.sleep(0.5)
+    addr = {neuron_address(0, 0, f): f for f in range(2)}
+
+    def read(n_flush=1):
+        outbuf.get_events()
+        inbuf.write([spike(0, 1, 0, 0)] * n_flush)      # zero-weight touches release the held event at the raised threshold
+        time.sleep(0.2)
+        reads = []
+        for a in addr:
+            e = samna.speck2f.event.ReadNeuronValue(); e.layer, e.address = 0, a; reads.append(e)
+        inbuf.write(reads); time.sleep(0.3)
+        got = {}
+        for e in outbuf.get_events():
+            if isinstance(e, samna.speck2f.event.NeuronValue) and e.address in addr:
+                got[addr[e.address]] = e.neuron_state
+        return got
+
+    def drive(n, wait=0.5):
+        outbuf.get_events()
+        inbuf.write([spike(0, 0, 0, 0)] * n)
+        time.sleep(wait)
+        cnt = [0, 0]
+        for e in outbuf.get_events():
+            if isinstance(e, samna.speck2f.event.Spike) and e.layer == 0 and e.x == 0 and e.y == 0:
+                cnt[e.feature] += 1
+        return cnt
+
+    G = dict(theta=theta, weight=100, threshold_low=-2000, raised=RAISED)
+    G["fresh"] = read()
+    c1 = drive(300); G["after_300_events"] = dict(spikes=c1, states=read())        # +30000 / -30000
+    c2 = drive(40); G["after_340_events"] = dict(spikes=c2, states=read())         # +34000: crosses 32767
+    c3 = drive(300); G["after_640_events"] = dict(spikes=c3, states=read())
+    s = G["after_340_events"]["states"]
+    G["ceiling_fires_and_subtracts_raised"] = bool(c2[0] == 1 and s.get(0) == 34000 - RAISED)
+    G["floor_clamps_at_threshold_low"] = bool(G["after_300_events"]["states"].get(1) == -2000)
+    out["G_saturation"] = G
+    print("G", json.dumps(G))
+    for g in ("device_input_graph", "device_output_graph"):
+        try:
+            getattr(net, g).stop()
+        except Exception:
+            pass
+    samna.device.close_device(dk); time.sleep(0.5)
+
+
 def main():
     parts = sys.argv[1:] or ["A", "B", "C"]
     out = dict(time=dt.datetime.now().isoformat(timespec="seconds"), samna=samna.__version__)
@@ -380,7 +505,7 @@ def main():
         except Exception:
             pass
     for p in parts:
-        {"A": part_A, "B": part_B, "C": part_C, "D": part_D, "E": part_E}[p](out)
+        {"A": part_A, "B": part_B, "C": part_C, "D": part_D, "E": part_E, "F": part_F, "G": part_G}[p](out)
         RESULTS.write_text(json.dumps(out, indent=1))
     print("done:", parts)
 
