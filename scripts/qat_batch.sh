@@ -4,7 +4,7 @@
 #   bash scripts/qat_batch.sh                                  # six runs from the scale-only (bias-free) anchors
 #   ANCHOR=bnref bash scripts/qat_batch.sh                     # from the batch-norm anchors: the folded bias is carried
 #   ARCHS=vgg8_speck SEEDS="42" EPOCHS=5 bash scripts/qat_batch.sh
-#   L=255 INIT_L=15 ANCHOR=bnref OUT=results/train_l255 bash scripts/qat_batch.sh   # another rung from the same anchors
+#   LS="2 4 8 16 32" INIT_L=15 ANCHOR=bnref OUT=results/train_grid bash scripts/qat_batch.sh   # the deployment grid
 # Outputs results/train/<arch>_if_L15_k4_s<seed>_qat[_bnref].{json,pth}, logs/<tag>.log; skips runs whose JSON exists.
 set -u -o pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -13,6 +13,7 @@ ARCHS="${ARCHS:-vgg8_speck vgg16_speck}"
 SEEDS="${SEEDS:-42 43 44}"
 EPOCHS="${EPOCHS:-20}"
 L="${L:-15}"
+LS="${LS:-$L}"                       # several rungs in one call: LS="2 4 8 16 32" (one ReLU anchor serves them all)
 INIT_L="${INIT_L:-$L}"               # the anchor's L (a ReLU anchor serves every L: INIT_L=15 L=255)
 CAL_N="${CAL_N:-1000}"
 WORKERS="${WORKERS:-4}"
@@ -24,6 +25,7 @@ PY="${PY:-.venv-train/bin/python}"
 mkdir -p logs
 FAILED=0
 for arch in $ARCHS; do
+ for L in $LS; do
   for seed in $SEEDS; do
     init="results/train/${arch}_if_L${INIT_L}_k4_s${seed}_float${SFX}.pth"
     tag="${arch}_if_L${L}_k4_s${seed}_qat${SFX}"
@@ -35,6 +37,7 @@ for arch in $ARCHS; do
       --epochs "$EPOCHS" --workers "$WORKERS" --theta-from "$THETA_FROM" --cal-n "$CAL_N" --out-dir "$OUT" 2>&1 | grep -v "SNN eval" | tee "logs/${tag}.log"
     [[ -f "$OUT/${tag}.json" ]] || { echo "[FAIL] $tag (no result written)"; FAILED=1; }
   done
+ done
 done
 "$PY" - "$OUT" <<'PY'
 import json, glob, sys
