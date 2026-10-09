@@ -1,0 +1,374 @@
+{
+ "2026-10-09T20:31:58": {
+  "steps": 30,
+  "exact": true,
+  "loop_us_median": 21111.0,
+  "loop_us_min": 19988.0,
+  "host_ms_median": 70.53649950830732,
+  "rows": [
+   {
+    "step": 0,
+    "spikes": 2407,
+    "ref": 2407,
+    "spikes_equal": true,
+    "markers_us": [
+     17026,
+     39543
+    ],
+    "loop_us": 22517,
+    "host_ms": 324.2238120001275
+   },
+   {
+    "step": 1,
+    "spikes": 2387,
+    "ref": 2387,
+    "spikes_equal": true,
+    "markers_us": [
+     10392,
+     33262
+    ],
+    "loop_us": 22870,
+    "host_ms": 76.29745098529384
+   },
+   {
+    "step": 2,
+    "spikes": 1902,
+    "ref": 1902,
+    "spikes_equal": true,
+    "markers_us": [
+     11537,
+     34894
+    ],
+    "loop_us": 23357,
+    "host_ms": 77.38267499371432
+   },
+   {
+    "step": 3,
+    "spikes": 1699,
+    "ref": 1699,
+    "spikes_equal": true,
+    "markers_us": [
+     11608,
+     33571
+    ],
+    "loop_us": 21963,
+    "host_ms": 72.98101202468388
+   },
+   {
+    "step": 4,
+    "spikes": 1537,
+    "ref": 1537,
+    "spikes_equal": true,
+    "markers_us": [
+     8556,
+     31735
+    ],
+    "loop_us": 23179,
+    "host_ms": 70.99405399640091
+   },
+   {
+    "step": 5,
+    "spikes": 1417,
+    "ref": 1417,
+    "spikes_equal": true,
+    "markers_us": [
+     14783,
+     38831
+    ],
+    "loop_us": 24048,
+    "host_ms": 79.15679999860004
+   },
+   {
+    "step": 6,
+    "spikes": 1400,
+    "ref": 1400,
+    "spikes_equal": true,
+    "markers_us": [
+     12797,
+     35219
+    ],
+    "loop_us": 22422,
+    "host_ms": 72.7340430021286
+   },
+   {
+    "step": 7,
+    "spikes": 1267,
+    "ref": 1267,
+    "spikes_equal": true,
+    "markers_us": [
+     10463,
+     30779
+    ],
+    "loop_us": 20316,
+    "host_ms": 67.83961798646487
+   },
+   {
+    "step": 8,
+    "spikes": 1273,
+    "ref": 1273,
+    "spikes_equal": true,
+    "markers_us": [
+     8587,
+     29361
+    ],
+    "loop_us": 20774,
+    "host_ms": 66.68418602203019
+   },
+   {
+    "step": 9,
+    "spikes": 1212,
+    "ref": 1212,
+    "spikes_equal": true,
+    "markers_us": [
+     8176,
+     30234
+    ],
+    "loop_us": 22058,
+    "host_ms": 70.48122899141163,
+    "states_equal": true
+   },
+   {
+    "step": 10,
+    "spikes": 1152,
+    "ref": 1152,
+    "spikes_equal": true,
+    "markers_us": [
+     6546,
+     28471
+    ],
+    "loop_us": 21925,
+    "host_ms": 66.60675999592058
+   },
+   {
+    "step": 11,
+    "spikes": 1142,
+    "ref": 1142,
+    "spikes_equal": true,
+    "markers_us": [
+     17842,
+     38101
+    ],
+    "loop_us": 20259,
+    "host_ms": 74.31939800153486
+   },
+   {
+    "step": 12,
+    "spikes": 1157,
+    "ref": 1157,
+    "spikes_equal": true,
+    "markers_us": [
+     7973,
+     28559
+    ],
+    "loop_us": 20586,
+    "host_ms": 68.53954200050794
+   },
+   {
+    "step": 13,
+    "spikes": 1168,
+    "ref": 1168,
+    "spikes_equal": true,
+    "markers_us": [
+     16171,
+     37434
+    ],
+    "loop_us": 21263,
+    "host_ms": 76.95750499260612
+   },
+   {
+    "step": 14,
+    "spikes": 1133,
+    "ref": 1133,
+    "spikes_equal": true,
+    "markers_us": [
+     12650,
+     34311
+    ],
+    "loop_us": 21661,
+    "host_ms": 74.60831801290624
+   },
+   {
+    "step": 15,
+    "spikes": 1158,
+    "ref": 1158,
+    "spikes_equal": true,
+    "markers_us": [
+     13179,
+     36068
+    ],
+    "loop_us": 22889,
+    "host_ms": 76.27432601293549
+   },
+   {
+    "step": 16,
+    "spikes": 1153,
+    "ref": 1153,
+    "spikes_equal": true,
+    "markers_us": [
+     7869,
+     28746
+    ],
+    "loop_us": 20877,
+    "host_ms": 67.20160998520441
+   },
+   {
+    "step": 17,
+    "spikes": 1145,
+    "ref": 1145,
+    "spikes_equal": true,
+    "markers_us": [
+     7798,
+     29351
+    ],
+    "loop_us": 21553,
+    "host_ms": 66.48016200051643
+   },
+   {
+    "step": 18,
+    "spikes": 1097,
+    "ref": 1097,
+    "spikes_equal": true,
+    "markers_us": [
+     8177,
+     28361
+    ],
+    "loop_us": 20184,
+    "host_ms": 63.42578399926424
+   },
+   {
+    "step": 19,
+    "spikes": 1047,
+    "ref": 1047,
+    "spikes_equal": true,
+    "markers_us": [
+     12140,
+     32421
+    ],
+    "loop_us": 20281,
+    "host_ms": 67.40325197461061,
+    "states_equal": true
+   },
+   {
+    "step": 20,
+    "spikes": 1130,
+    "ref": 1130,
+    "spikes_equal": true,
+    "markers_us": [
+     5663,
+     25835
+    ],
+    "loop_us": 20172,
+    "host_ms": 65.21862398949452
+   },
+   {
+    "step": 21,
+    "spikes": 1052,
+    "ref": 1052,
+    "spikes_equal": true,
+    "markers_us": [
+     14752,
+     35177
+    ],
+    "loop_us": 20425,
+    "host_ms": 73.88531300239265
+   },
+   {
+    "step": 22,
+    "spikes": 1036,
+    "ref": 1036,
+    "spikes_equal": true,
+    "markers_us": [
+     6320,
+     26308
+    ],
+    "loop_us": 19988,
+    "host_ms": 60.92694200924598
+   },
+   {
+    "step": 23,
+    "spikes": 1028,
+    "ref": 1028,
+    "spikes_equal": true,
+    "markers_us": [
+     14517,
+     34786
+    ],
+    "loop_us": 20269,
+    "host_ms": 74.97557500028051
+   },
+   {
+    "step": 24,
+    "spikes": 1047,
+    "ref": 1047,
+    "spikes_equal": true,
+    "markers_us": [
+     15741,
+     36854
+    ],
+    "loop_us": 21113,
+    "host_ms": 73.38814999093302
+   },
+   {
+    "step": 25,
+    "spikes": 994,
+    "ref": 994,
+    "spikes_equal": true,
+    "markers_us": [
+     9096,
+     30205
+    ],
+    "loop_us": 21109,
+    "host_ms": 68.90237701009028
+   },
+   {
+    "step": 26,
+    "spikes": 1014,
+    "ref": 1014,
+    "spikes_equal": true,
+    "markers_us": [
+     8920,
+     29048
+    ],
+    "loop_us": 20128,
+    "host_ms": 63.653502002125606
+   },
+   {
+    "step": 27,
+    "spikes": 1003,
+    "ref": 1003,
+    "spikes_equal": true,
+    "markers_us": [
+     10713,
+     31179
+    ],
+    "loop_us": 20466,
+    "host_ms": 66.15588098065928
+   },
+   {
+    "step": 28,
+    "spikes": 979,
+    "ref": 979,
+    "spikes_equal": true,
+    "markers_us": [
+     12020,
+     32515
+    ],
+    "loop_us": 20495,
+    "host_ms": 70.591770025203
+   },
+   {
+    "step": 29,
+    "spikes": 924,
+    "ref": 924,
+    "spikes_equal": true,
+    "markers_us": [
+     9890,
+     31132
+    ],
+    "loop_us": 21242,
+    "host_ms": 67.77771600172855,
+    "states_equal": true
+   }
+  ]
+ }
+}
