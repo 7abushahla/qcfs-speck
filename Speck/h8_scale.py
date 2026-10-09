@@ -118,8 +118,10 @@ class Chain:
                 for y in range(h):
                     for x in range(h):
                         self.addr[(self.cores[l], neuron_address(x, y, f))] = (l, f, y, x)
-        # the chip's weight order ([f][c][x][y] or [f][c][y][x]) is settled by reading it back and the data check
-        self.kernel = [np.array(self.cfg.cnn_layers[c].weights)[:cout, :cin] for c, (cin, cout) in zip(self.cores, specs)]
+        # The chip stores the kernel as [f][c][x][y] (the config readback is the torch kernel transposed, measured on
+        # the kit: one event's 3x3 state patch equals the torch kernel, and a 700-event burst at the raised threshold
+        # leaves every state equal to the torch drive). The reference therefore uses the torch kernel.
+        self.kernel = list(self.W)
         time.sleep(0.5)
         self.reset()
 
@@ -314,6 +316,61 @@ def part_C(out, reps=10, n_events=700, theta=20):
     ch.close()
 
 
+def part_D(out, T=4, n_events=700, theta=20, gaps=(0.0, 0.002, 0.01, 0.05, 0.2)):
+    """Part A's step with host-side pauses between its phases: data | write theta + check frame | write raised.
+    If exactness needs a pause, the register write takes effect on arrival while the core still drains its queue."""
+    ch = Chain([(8, 16)], 32, theta, seed=4)
+    rng = np.random.default_rng(4)
+    D = dict(map="32x32x16", theta=theta, events_per_step=n_events, gaps={})
+    for gap in gaps:
+        ch.reset()
+        v = [torch.full((16, 32, 32), float(theta // 2), dtype=torch.float64)]
+        rows = []
+        for t in range(T):
+            evs = burst(rng, 8, 32, n_events)
+            ref_s, v = reference_step(ch, v, counts_of(evs, 8, 32))
+            ch.outbuf.get_events()
+            cin = ch.specs[0][0]
+            ch.inbuf.write([spike(0, c, x, y) for c, x, y in evs]); time.sleep(gap)
+            ch.inbuf.write(reg_events(0, theta) + [spike(0, cin, x, y) for x, y in lattice(32)]); time.sleep(gap)
+            ch.inbuf.write(reg_events(0, RAISED))
+            cnt, _ = ch.collect(0.8)
+            st = ch.read_states()
+            s_ok = np.array_equal(cnt[0], ref_s[0].numpy()); v_ok = np.array_equal(st[0], v[0].numpy())
+            rows.append(dict(step=t, spikes=int(cnt[0].sum()), ref=int(ref_s[0].sum()), spikes_equal=s_ok, states_equal=v_ok,
+                             max_per_neuron=int(cnt[0].max()), n_bad=int(((cnt[0] != ref_s[0].numpy()) | (st[0] != v[0].numpy())).sum())))
+            print("D gap", gap, rows[-1])
+        D["gaps"][str(gap)] = dict(steps=rows, pass_=all(r["spikes_equal"] and r["states_equal"] for r in rows))
+    out["D_gaps"] = D
+    print("D exact at gaps:", {g: r["pass_"] for g, r in D["gaps"].items()})
+    ch.close()
+
+
+def part_E(out, T=8, n_events=40, theta=12, gap=0.05):
+    """Part B's chain with the pause of part D inside every phase of both cores (the order question with the race removed)."""
+    ch = Chain([(1, 4), (4, 4)], 8, theta, seed=5)
+    rng = np.random.default_rng(5)
+    v = [torch.full((4, 8, 8), float(theta // 2), dtype=torch.float64) for _ in range(2)]
+    rows = []
+    for t in range(T):
+        evs = burst(rng, 1, 8, n_events)
+        ref_s, v = reference_step(ch, v, counts_of(evs, 1, 8))
+        ch.outbuf.get_events()
+        ch.inbuf.write([spike(0, c, x, y) for c, x, y in evs]); time.sleep(gap)
+        for core in (0, 1):
+            cin = ch.specs[core][0]
+            ch.inbuf.write(reg_events(core, theta) + [spike(core, cin, x, y) for x, y in lattice(8)]); time.sleep(gap)
+            ch.inbuf.write(reg_events(core, RAISED)); time.sleep(gap)
+        cnt, last_exit = ch.collect(0.4)
+        st = ch.read_states()
+        ok = [bool(np.array_equal(cnt[l], ref_s[l].numpy()) and np.array_equal(st[l], v[l].numpy())) for l in range(2)]
+        rows.append(dict(step=t, spikes=[int(c.sum()) for c in cnt], ref=[int(s.sum()) for s in ref_s], exact=ok))
+        print("E", rows[-1])
+    out["E_chain_with_gaps"] = dict(gap=gap, steps=rows, pass_=all(all(r["exact"]) for r in rows))
+    print("E chain exact with gaps:", out["E_chain_with_gaps"]["pass_"])
+    ch.close()
+
+
 def main():
     parts = sys.argv[1:] or ["A", "B", "C"]
     out = dict(time=dt.datetime.now().isoformat(timespec="seconds"), samna=samna.__version__)
@@ -323,7 +380,7 @@ def main():
         except Exception:
             pass
     for p in parts:
-        {"A": part_A, "B": part_B, "C": part_C}[p](out)
+        {"A": part_A, "B": part_B, "C": part_C, "D": part_D, "E": part_E}[p](out)
         RESULTS.write_text(json.dumps(out, indent=1))
     print("done:", parts)
 
