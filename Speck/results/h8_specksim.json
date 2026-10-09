@@ -1,0 +1,97 @@
+{
+ "A_one_core_32x32x16": [
+  {
+   "step": 0,
+   "spikes": 2497,
+   "ref": 2497,
+   "spikes_equal": true,
+   "states_equal": [
+    true
+   ],
+   "max_per_neuron": 1
+  },
+  {
+   "step": 1,
+   "spikes": 2324,
+   "ref": 2324,
+   "spikes_equal": true,
+   "states_equal": [
+    true
+   ],
+   "max_per_neuron": 1
+  },
+  {
+   "step": 2,
+   "spikes": 1877,
+   "ref": 1877,
+   "spikes_equal": true,
+   "states_equal": [
+    true
+   ],
+   "max_per_neuron": 1
+  },
+  {
+   "step": 3,
+   "spikes": 1836,
+   "ref": 1836,
+   "spikes_equal": true,
+   "states_equal": [
+    true
+   ],
+   "max_per_neuron": 1
+  },
+  {
+   "step": 4,
+   "spikes": 1554,
+   "ref": 1554,
+   "spikes_equal": true,
+   "states_equal": [
+    true
+   ],
+   "max_per_neuron": 1
+  },
+  {
+   "step": 5,
+   "spikes": 1396,
+   "ref": 1396,
+   "spikes_equal": true,
+   "states_equal": [
+    true
+   ],
+   "max_per_neuron": 1
+  }
+ ],
+ "A_pass": true,
+ "G_saturation": {
+  "after_300": {
+   "spikes": [
+    0,
+    0
+   ],
+   "states": [
+    30000.0,
+    -2000.0
+   ]
+  },
+  "after_340": {
+   "spikes": [
+    1,
+    0
+   ],
+   "states": [
+    1233.0,
+    -2000.0
+   ]
+  },
+  "after_640": {
+   "spikes": [
+    0,
+    0
+   ],
+   "states": [
+    31233.0,
+    -2000.0
+   ]
+  }
+ }
+}
