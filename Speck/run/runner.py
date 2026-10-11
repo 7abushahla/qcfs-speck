@@ -179,7 +179,10 @@ def bias_plan(bias, in_hw, k, pad, out_hw, ch):
     lat = lattice(in_hw, k, 1, pad, out_hw)
     n = max(1, -(-int(np.abs(b).max(initial=0)) // W_MAX))
     kern = np.zeros((cout, k, k), dtype=np.int64)
-    if len(lat) == 1 and k * k > 1 and n > 1:
+    # the tap split serves one output neuron only (a full-map classifier: no padding, a 1 x 1 output); a padded
+    # convolution on a small map can also have a one-event frame, but its neurons see the taps differently, so it
+    # takes the uniform plan, whose bias training has quantized to the frame count (QCFS/Models/speck.py bias_uniform)
+    if len(lat) == 1 and k * k > 1 and n > 1 and pad == 0 and out_hw == 1:
         # positions whose tap for the neuron (0, 0) is distinct: tap (ky, kx) = (y + pad, x + pad)
         pos = [(x, y) for y in range(in_hw) for x in range(in_hw) if 0 <= y + pad < k and 0 <= x + pad < k]
         if n > len(pos):
@@ -191,6 +194,10 @@ def bias_plan(bias, in_hw, k, pad, out_hw, ch):
         raised = [(ch, x, y) for x, y in pos[1:n]]
         plan = BiasPlan("taps", n, kern, check, raised, b.copy(), parts[:, 1:].sum(1), parts[:, 0].copy())
     else:
+        # the smallest frame count that divides every bias (each entry then within int8); training computes its count
+        # from the float bias, so at the boundary it can be one more than ceil(max |b| / 127) of the integer bias
+        # (VGG-16 conv13: max |b| 888 = 8 x 111, trained with 8 frames, while ceil(888 / 127) = 7)
+        n = next((m for m in range(n, 2 * n + 2) if not (b % m).any()), n)
         c = np.clip(np.sign(b) * ((np.abs(b) + n // 2) // n), -W_MAX, W_MAX)   # round half away from zero
         kern[:] = c[:, None, None]
         check = [(ch, x, y) for x, y in lat]
