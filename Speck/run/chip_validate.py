@@ -73,7 +73,7 @@ def main():
     doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name,
                meta=dict(arch=meta["arch"], checkpoint=meta["checkpoint"]), schedule=a.schedule, T=a.T, k=k,
                round_bias_legacy=a.round_bias, post_barrier_ms=a.post_barrier_ms, spacers=a.spacers, backend="speck2f, host routing (stage 1)", chip_cores=chip.order,
-               registers_ok=chip.registers_ok, holds_measured=chip.holds, setup_s=round(setup_s, 1),
+               registers_ok=chip.registers_ok, holds_measured=chip.holds, lead_dead_feature=chip.lead, setup_s=round(setup_s, 1),
                summary=dict(images=len(rows), spike_mismatch=sum(x["spike_mismatch"] for x in rows),
                             phase_mismatch=sum(x["phase_mismatch"] for x in rows),
                             markers_ok=all(x["markers_ok"] for x in rows),

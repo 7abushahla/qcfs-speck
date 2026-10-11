@@ -63,19 +63,35 @@ class ChipBackend:
     routes_on_chip = False          # stage 1: the host forwards each core's spikes
     name = "speck2f"
 
-    def __init__(self, device=DEVICE, low=FLOOR, timeout=3.0, drain_polls=3, post_barrier_s=0.0, spacers=3):
+    def __init__(self, device=DEVICE, low=FLOOR, timeout=3.0, drain_polls=3, post_barrier_s=0.0, spacers=3,
+                 monitor_off=(), lead_dead=True):
         self.device, self.low, self.timeout, self.drain_polls = device, low, timeout, drain_polls
+        self.lead_dead = lead_dead                    # a dead physical feature 0 where the memory allows (see _lead)
+        self.monitor_off = set(monitor_off)           # diagnostic: cores whose monitor is disabled (no spikes leave)
         self.spacers = spacers                        # spacer events to an idle core between consecutive events (see send)
         self.post_barrier_s = post_barrier_s          # host pause after the marker, before the next write (a diagnostic)
         self.net = None
 
     # ------------------------------------------------------------------ setup
+    def _lead(self, c):
+        """1 when the core's physical feature 0 is a dead feature placed before the real ones, 0 otherwise. The core
+        leaves the first writes of its last events (feature 0, the window's first rows) pending until a later event
+        commits them (11 October); a dead physical feature 0 makes those writes zero-weight tests of dead neurons.
+        Only where the extra feature keeps the kernel memory (nout + 1 within the same power of two)."""
+        return int(self.lead_dead and (c.nout + 1).bit_length() == c.nout.bit_length() and c.nout & (c.nout - 1) != 0
+                   and (1 << (c.nout - 1).bit_length()) >= c.nout + 1)
+
     def load(self, cores):
         self.cores = cores
+        self.lead = [self._lead(c) for c in cores]
         mods = []
-        for c in cores:
-            conv = nn.Conv2d(c.nin, c.nout, c.k, padding=c.pad, bias=False)
-            conv.weight.data = torch.tensor(c.W, dtype=torch.float32)
+        # a core after one with a lead feature gets a trailing dead input channel, so the sinabs chain's shapes agree
+        # (the host sends channels 0 .. nin - 1 as before; the chip's own routing is off)
+        self.nin_phys = [c.nin + (self.lead[l - 1] if l > 0 else 0) for l, c in enumerate(cores)]
+        for l, (c, lead) in enumerate(zip(cores, self.lead)):
+            Wp = np.zeros((c.nout + lead, self.nin_phys[l], c.k, c.k), dtype=np.int64); Wp[lead:, :c.nin] = c.W
+            conv = nn.Conv2d(self.nin_phys[l], c.nout + lead, c.k, padding=c.pad, bias=False)
+            conv.weight.data = torch.tensor(Wp, dtype=torch.float32)
             mods += [conv, IAFSqueeze(batch_size=1, spike_threshold=float(RAISED), min_v_mem=float(self.low))]
             if c.pool_after > 1:
                 mods.append(SumPool2d(c.pool_after))
@@ -88,13 +104,15 @@ class ChipBackend:
         low = self.low
 
         def modify(cfg):
-            for c, core in zip(cores, order):
+            for l_, (c, core) in enumerate(zip(cores, order)):
                 lyr = cfg.cnn_layers[core]
-                assert (lyr.dimensions.input_shape.feature_count, lyr.dimensions.output_shape.feature_count) == (c.nin, c.nout)
-                lyr.neurons_initial_value = np.full((c.nout, c.out_hw, c.out_hw), int(c.v0)).tolist()
-                lyr.biases = [0] * c.nout
+                pn = c.nout + self.lead[l_]
+                assert (lyr.dimensions.input_shape.feature_count, lyr.dimensions.output_shape.feature_count) == (self.nin_phys[l_], pn)
+                lyr.neurons_initial_value = np.full((pn, c.out_hw, c.out_hw), int(c.v0)).tolist()
+                lyr.biases = [0] * pn
                 lyr.threshold_high, lyr.threshold_low = RAISED, low
-                lyr.return_to_zero, lyr.leak_enable, lyr.monitor_enable = False, False, True
+                lyr.return_to_zero, lyr.leak_enable = False, False
+                lyr.monitor_enable = l_ not in self.monitor_off
                 for d in lyr.destinations:
                     d.enable = False                     # host routing (stage 1)
             ok, msg = samna.speck2f.validate_configuration(cfg)
@@ -109,12 +127,12 @@ class ChipBackend:
         self.model, self.inbuf, self.outbuf = self.dk.get_model(), net.samna_input_buffer, net.samna_output_buffer
         self.core_of = {core: l for l, core in enumerate(order)}
         self.addr = []                                   # per core: (addresses, (f, y, x) index arrays)
-        for c in cores:
+        for c, lead in zip(cores, self.lead):
             a, idx = [], []
             for f in range(c.nout):
                 for y in range(c.out_hw):
                     for x in range(c.out_hw):
-                        a.append(chip_neuron_address(x, y, f, c.nout, c.out_hw)); idx.append((f, y, x))
+                        a.append(chip_neuron_address(x, y, f + lead, c.nout + lead, c.out_hw)); idx.append((f, y, x))
             self.addr.append((a, idx))
         time.sleep(0.5)
         self.registers_ok = self._check_registers()
@@ -163,7 +181,7 @@ class ChipBackend:
     def read_states_at(self, l, fyx, timeout=5.0):
         """States of the listed neurons (f, y, x) of core l."""
         c, core = self.cores[l], self.order[l]
-        addrs = [chip_neuron_address(x, y, f, c.nout, c.out_hw) for f, y, x in fyx]
+        addrs = [chip_neuron_address(x, y, f + self.lead[l], c.nout + self.lead[l], c.out_hw) for f, y, x in fyx]
         self.outbuf.get_events()
         reads = []
         for a in addrs:
@@ -200,7 +218,7 @@ class ChipBackend:
     def arm_marker(self, l, value):
         c = self.cores[l]
         e = samna.speck2f.event.WriteNeuronValue()
-        e.layer, e.address = self.order[l], chip_neuron_address(0, 0, c.marker, c.nout, c.out_hw)
+        e.layer, e.address = self.order[l], chip_neuron_address(0, 0, c.marker + self.lead[l], c.nout + self.lead[l], c.out_hw)
         e.neuron_state = int(min(max(int(value), FLOOR), RAISED))
         self.inbuf.write([e])
         time.sleep(0.002)
@@ -233,7 +251,8 @@ class ChipBackend:
     def _collect(self, ev):
         for e in ev:
             if isinstance(e, samna.speck2f.event.Spike) and e.layer in self.core_of:
-                self._pending[self.core_of[e.layer]].append((int(e.feature), int(e.x), int(e.y), int(e.timestamp)))
+                l = self.core_of[e.layer]
+                self._pending[l].append((int(e.feature) - self.lead[l], int(e.x), int(e.y), int(e.timestamp)))
 
     def wait_marker(self, l):
         c = self.cores[l]

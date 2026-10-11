@@ -250,7 +250,7 @@ class Core:
         return (self.pad == 0) if self.hold is None else self.hold
 
     def settle(self):
-        return [(self.mark, x, y) for x, y in self.lattice]
+        return self.frame_order([(self.mark, x, y) for x, y in self.lattice])
 
     def mark_event(self):
         return (self.mark, 0, 0)
@@ -259,9 +259,14 @@ class Core:
         return [self.mark_event(), self.mark_event()]
 
     def frame_order(self, events):
-        """A check frame ordered for the phase boundary: the event at (0, 0), which reaches the marker, goes last."""
-        first = [e for e in events if (e[1], e[2]) != (0, 0)]
-        return first + [e for e in events if (e[1], e[2]) == (0, 0)]
+        """A frame ordered for the phase boundary. The events in the map's first column (x = 0) go last, and (0, 0),
+        which reaches the marker, very last. Measured on the kit (11 October, Speck/run/chip_backend.py): the core
+        leaves the writes of feature 0 in the first column and top two rows of its last two events' windows pending
+        until a later event commits them, with the test at the threshold current then; for an event at x = 0 that
+        column is the padding, so nothing real is left pending at the phase boundary."""
+        rest = [e for e in events if e[1] != 0]
+        left = sorted([e for e in events if e[1] == 0 and (e[1], e[2]) != (0, 0)], key=lambda e: -e[2])
+        return rest + left + [e for e in events if (e[1], e[2]) == (0, 0)]
 
     def marker_contrib(self, e):
         """What an input event adds to the marker neuron at (0, 0)."""
