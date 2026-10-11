@@ -1,0 +1,124 @@
+"""Per-neuron agreement between the saturating integer reference and the unbounded one, on the test set.
+
+Runs both references in lockstep on the same images and reports, per layer and T: the number of neuron-steps at
+the ceiling (a state strictly past 32767 during accumulation, which fires once and resets to zero on the chip) and at
+the floor (clamped at -32768); the number of neurons whose window count differs between the two references and
+the largest difference; and the number of images whose decision differs. The argument this quantifies: an
+overflowed neuron in the unbounded reference holds at least 32767 and fires from its surplus for the next
+32767 / theta steps, the reset neuron fires only in steps whose own input reaches theta, so the two can differ only
+in later steps in which the overflowed neuron's input falls below its threshold.
+
+Usage: python scripts/saturation_agreement.py results/train/<tag>_qat_bnref.pth [...] --T 2 4 8 16 32 --n 10000
+"""
+import argparse
+import json
+import pathlib
+import sys
+import time
+
+import torch
+import torch.nn.functional as F
+from torchvision import datasets, transforms
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+for _p in ("QCFS", "QCFSActQ", "common", "Speck", "scripts"):
+    if str(REPO_ROOT / _p) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / _p))
+from deploy.encoding import planes_from_image  # noqa: E402
+from deploy.layers import layers_from_checkpoint  # noqa: E402
+
+CEIL, FLOOR = 32767.0, -32768.0
+torch.backends.cudnn.allow_tf32 = False
+torch.backends.cuda.matmul.allow_tf32 = False
+
+
+@torch.no_grad()
+def run_pair(layers, x0, T):
+    """Both references in lockstep. Returns per-layer window counts (unbounded, chip), class counts, and the
+    saturation counters (ceiling neuron-steps, floor neuron-steps) per layer for the chip reference."""
+    dt = torch.float32
+    n = x0.shape[0]
+    v_u = [torch.full((n,) + L.shape, float(L.v0), dtype=dt, device=x0.device) for L in layers]
+    v_c = [t.clone() for t in v_u]
+    cnt_u = [torch.zeros_like(t) for t in v_u]
+    cnt_c = [torch.zeros_like(t) for t in v_u]
+    ceil_hits = [0] * len(layers); floor_hits = [0] * len(layers)
+    for _ in range(T):
+        xu = xc = x0
+        for l, L in enumerate(layers):
+            w, b = L.w.to(dt), L.bias.to(dt)
+            # unbounded
+            m = v_u[l] + F.conv2d(xu, w, stride=L.stride, padding=L.pad) + b[None, :, None, None]
+            s = (m >= L.theta).to(dt); v_u[l] = m - s * L.theta; cnt_u[l] += s
+            xu = F.avg_pool2d(s, L.pool_after) * (L.pool_after ** 2) if L.pool_after > 1 else s
+            # chip: overflow fires once and resets to zero (approximated on the step's total), floor clamps
+            m = v_c[l] + F.conv2d(xc, w, stride=L.stride, padding=L.pad) + b[None, :, None, None]
+            o = (m > CEIL).to(dt); ceil_hits[l] += int(o.sum())
+            m = torch.where(o > 0, torch.zeros_like(m), m)
+            s = (m >= L.theta).to(dt); v = m - s * L.theta
+            fl = (v < FLOOR); floor_hits[l] += int(fl.sum())
+            v_c[l] = torch.clamp(v, min=FLOOR); s = s + o; cnt_c[l] += s
+            xc = F.avg_pool2d(s, L.pool_after) * (L.pool_after ** 2) if L.pool_after > 1 else s
+    return cnt_u, cnt_c, ceil_hits, floor_hits
+
+
+def predict(counts):
+    c = counts.flatten(1)
+    top = c.max(dim=1, keepdim=True).values
+    pred = c.argmax(dim=1); pred[(c == top).sum(dim=1) > 1] = -1
+    return pred
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("checkpoints", nargs="+")
+    ap.add_argument("--T", type=int, nargs="+", default=[2, 4, 8, 16, 32])
+    ap.add_argument("--n", type=int, default=10000)
+    ap.add_argument("--batch", type=int, default=200)
+    ap.add_argument("--data-root", default=None)
+    ap.add_argument("--out-dir", default="results/membrane_budget/agreement")
+    a = ap.parse_args()
+    from input_quant import quantize_pixels
+    from sweep_cifar10 import default_cifar10_root
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    root = pathlib.Path(a.data_root) if a.data_root else default_cifar10_root()
+    ds = datasets.CIFAR10(root, train=False, download=True, transform=transforms.ToTensor())
+    out_dir = pathlib.Path(a.out_dir); out_dir.mkdir(parents=True, exist_ok=True)
+    for p in a.checkpoints:
+        ck = torch.load(p, map_location="cpu", weights_only=False)
+        k = int(ck["record"]["args"]["k"])
+        layers = [L.to(dev) for L in layers_from_checkpoint(p)]
+        tag = pathlib.Path(p).stem
+        n = min(a.n, len(ds))
+        xs = torch.stack([planes_from_image(quantize_pixels(ds[i][0], k), k) for i in range(n)]).to(torch.float32)
+        ys = torch.tensor([ds[i][1] for i in range(n)])
+        res = dict(checkpoint=p, n=n, T={}, layers=[L.name for L in layers], theta=[L.theta for L in layers],
+                   neurons=[int(torch.tensor(L.shape).prod()) for L in layers])
+        t0 = time.time()
+        for T in a.T:
+            per = [dict(ceil=0, floor=0, neurons_differ=0, max_abs_diff=0, sum_abs_diff=0) for _ in layers]
+            hit_u = hit_c = flips = 0
+            for s0 in range(0, n, a.batch):
+                xb = xs[s0:s0 + a.batch].to(dev); yb = ys[s0:s0 + a.batch]
+                cu, cc, ch, fh = run_pair(layers, xb, T)
+                for l in range(len(layers)):
+                    d = (cu[l] - cc[l]).abs()
+                    per[l]["ceil"] += ch[l]; per[l]["floor"] += fh[l]
+                    per[l]["neurons_differ"] += int((d > 0).sum()); per[l]["max_abs_diff"] = max(per[l]["max_abs_diff"], int(d.max()))
+                    per[l]["sum_abs_diff"] += int(d.sum())
+                pu, pc = predict(cu[-1]).cpu(), predict(cc[-1]).cpu()
+                hit_u += int((pu == yb).sum()); hit_c += int((pc == yb).sum()); flips += int((pu != pc).sum())
+            row = dict(acc_unbounded=round(100 * hit_u / n, 2), acc_chip=round(100 * hit_c / n, 2), decision_flips=flips, per_layer=per,
+                       neuron_steps=[nn_ * n * T for nn_ in res["neurons"]], neuron_windows=[nn_ * n for nn_ in res["neurons"]])
+            res["T"][str(T)] = row
+            sat = sum(l_["ceil"] + l_["floor"] for l_ in per); tot = sum(row["neuron_steps"])
+            diff = sum(l_["neurons_differ"] for l_ in per); totw = sum(row["neuron_windows"])
+            worst = max(range(len(layers)), key=lambda l: per[l]["neurons_differ"])
+            print(f"[{tag}] T={T:>2}: acc {row['acc_unbounded']:.2f} vs {row['acc_chip']:.2f}, flips {flips}/{n}; "
+                  f"saturating neuron-steps {sat} of {tot} ({100 * sat / tot:.4f}%); neuron windows with a different count {diff} of {totw} "
+                  f"({100 * diff / totw:.4f}%), worst layer {layers[worst].name} ({per[worst]['neurons_differ']}, max |diff| {per[worst]['max_abs_diff']})   ({time.time() - t0:.0f}s)", flush=True)
+        (out_dir / f"{tag}_agreement.json").write_text(json.dumps(res, indent=1))
+
+
+if __name__ == "__main__":
+    main()
