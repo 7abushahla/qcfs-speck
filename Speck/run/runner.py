@@ -465,14 +465,20 @@ def counts_of(spikes, nout, hw):
     return a
 
 
+class BarrierError(RuntimeError):
+    """A phase's marker did not cross exactly once: the phase cannot be closed, and every later phase would be wrong."""
+
+
 class Runner:
     """Runs integer layers on a backend under a schedule; optionally drives a shadow backend (the order-aware
-    reference) with the same events and compares every neuron after every phase and step."""
+    reference) with the same events and compares every neuron after every phase and step. A failed barrier raises
+    BarrierError unless abort_on_barrier is False (diagnostics)."""
 
-    def __init__(self, layers, backend, schedule="step", shadow=None, k=4, round_bias=False):
+    def __init__(self, layers, backend, schedule="step", shadow=None, k=4, round_bias=False, abort_on_barrier=True):
         if schedule not in ("native", "step", "completion"):
             raise ValueError(schedule)
         self.layers, self.schedule, self.k = layers, schedule, k
+        self.abort_on_barrier = abort_on_barrier
         self.cores = build_cores(layers, round_bias)
         self.backend, self.shadow = backend, shadow
         backend.load(self.cores)
@@ -536,10 +542,14 @@ class Runner:
             res.append(b.wait_marker(l))
         self.held[l] = events[-1] if c.holds else None
         r = res[0]
+        if self.abort_on_barrier:
+            for b, x in zip(self._all(), res):
+                if not x["ok"]:
+                    raise BarrierError(f"core {l} ({getattr(b, 'name', type(b).__name__)}): {x['markers']} marker spikes, threshold {threshold}")
         if self.shadow is not None:
             self._sh_spikes[l] += res[1]["spikes"]
         rec = dict(threshold=int(threshold), events=len(events), marker_ok=r["ok"], host_ms=r["host_ms"],
-                   chip_us=r["chip_us"], wall_ms=1e3 * (time.perf_counter() - t0))
+                   chip_us=r["chip_us"], last_us=r.get("last_us"), wall_ms=1e3 * (time.perf_counter() - t0))
         if self.shadow is not None:
             a = counts_of(r["spikes"], c.nout, c.out_hw)[:c.cout + 1]
             s = counts_of(res[1]["spikes"], c.nout, c.out_hw)[:c.cout + 1]

@@ -9,7 +9,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Speck"))
 from deploy.layers import Layer  # noqa: E402
-from run.runner import (CHECK_TO_MARKER, FLOOR, MARK_W, RAISED, ReferenceBackend, Runner, bias_plan, build_cores,  # noqa: E402
+from run.runner import (BarrierError, CHECK_TO_MARKER, FLOOR, MARK_W, RAISED, ReferenceBackend, Runner, bias_plan, build_cores,  # noqa: E402
                         compare_step_level, lattice, mark_window, pool_events, route_spikes, split_magnitude,
                         touch_counts)
 
@@ -297,3 +297,20 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print(f"PASS {name}")
+
+
+def test_failed_barrier_aborts_the_run():
+    """A marker that does not cross raises BarrierError (every later phase would be closed on a wrong premise);
+    abort_on_barrier=False records it and runs on."""
+    class Dropping(ReferenceBackend):
+        def wait_marker(self, core):
+            r = super().wait_marker(core)
+            return dict(r, ok=False, markers=0) if core == 0 else r
+    L = Layer("b", torch.zeros(3, 1, 3, 3, dtype=torch.long), 30000, 0, 1, 1, 8, 8, 1, torch.tensor([3, -2, 1]))
+    try:
+        Runner([L], Dropping(), "step").run([[]], 1)
+        raise AssertionError("no BarrierError")
+    except BarrierError as e:
+        assert "core 0" in str(e)
+    out = Runner([L], Dropping(), "step", abort_on_barrier=False).run([[]], 1)
+    assert not out["markers_ok"]

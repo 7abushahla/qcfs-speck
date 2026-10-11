@@ -312,10 +312,11 @@ class ChipBackend:
         mk = [t for f, x, y, t in sp if f == c.marker and x == 0 and y == 0]
         others_ts = [t for f, x, y, t in sp if not (f == c.marker and x == 0 and y == 0)]
         lag = (max(others_ts) - mk[0]) if (mk and others_ts) else None       # last real spike's stamp minus the marker's
+        last_us = max((t for _, _, _, t in sp), default=None)                  # the phase's last spike, chip clock
         self.lags.append((l, lag))
         others = [k for k, p in enumerate(self._pending) if p]
         return dict(ok=found and len(mk) == 1, markers=len(mk), host_ms=host_ms, chip_us=mk[0] if mk else None,
-                    spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag)
+                    spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag, last_us=last_us)
 
     def read_states(self, l, timeout=60.0):
         c, core = self.cores[l], self.order[l]
