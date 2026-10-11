@@ -1,5 +1,5 @@
 {
- "date": "2026-10-11T17:23:51",
+ "date": "2026-10-11T18:19:15",
  "rungs": [
   {
    "case": "a_h8_one_core_32x32x16",
@@ -14,7 +14,7 @@
    "dead_spikes": 0,
    "neuron_steps": 98304,
    "replayed_phases": 0,
-   "seconds": 0.42,
+   "seconds": 0.37,
    "spikes_per_layer": [
     11484
    ],
@@ -65,7 +65,7 @@
    "dead_spikes": 0,
    "neuron_steps": 10360,
    "replayed_phases": 0,
-   "seconds": 0.38,
+   "seconds": 0.35,
    "spikes_per_layer": [
     4557,
     20
@@ -112,7 +112,7 @@
    "dead_spikes": 0,
    "neuron_steps": 4144,
    "replayed_phases": 11,
-   "seconds": 8.04,
+   "seconds": 7.45,
    "spikes_per_layer": [
     2666,
     28

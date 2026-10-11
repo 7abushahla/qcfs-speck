@@ -127,28 +127,45 @@ def test_extended_kernels():
         assert int(np.abs(c.W).max()) <= 127
 
 
-def _single(w, theta, low=FLOOR):
-    L = Layer("one", torch.tensor(w), theta, 0, 1, 1, 8, 8)
+def _single(w, theta, low=FLOOR, pad=1):
+    hw = 8 if pad else 6
+    L = Layer("one", torch.tensor(w), theta, 0, 1, pad, 8, hw)
     rb = ReferenceBackend(low=low, fast=False)
     rb.load(build_cores([L]))
     return rb
 
 
 def test_chip_ceiling_and_floor_per_event():
+    """An unpadded core (it holds its last event, h10_hold_release.py): the ceiling and the floor per event."""
     w = np.zeros((2, 1, 3, 3), dtype=np.int64)
     w[0, 0, 1, 1], w[1, 0, 1, 1] = 100, -100
-    rb = _single(w, 20, low=-2000)
+    rb = _single(w, 20, low=-2000, pad=0)              # the event at (2, 2) reaches neuron (1, 1) through tap (1, 1)
     rb.set_threshold(0, RAISED)
     rb.send(0, [(0, 2, 2)] * 301)                   # the last event stays held, 300 processed
     v = rb.read_states(0)
-    assert v[0, 2, 2] == 30000 and v[1, 2, 2] == -2000
+    assert v[0, 1, 1] == 30000 and v[1, 1, 1] == -2000
     rb.send(0, [(0, 2, 2)] * 40)
     sp = rb.wait_marker(0)["spikes"]
-    assert sum(1 for f, x, y in sp if (f, x, y) == (0, 2, 2)) == 1
-    assert rb.read_states(0)[0, 2, 2] == 1200           # reset to 0 at the crossing event, then 12 more
+    assert sum(1 for f, x, y in sp if (f, x, y) == (0, 1, 1)) == 1
+    assert rb.read_states(0)[0, 1, 1] == 1200           # reset to 0 at the crossing event, then 12 more
     rb.set_threshold(0, 20)
     rb.send(0, [(1, 2, 2)])                             # releases the held event, tested at 20
-    assert rb.read_states(0)[0, 2, 2] == 1300 - 20
+    assert rb.read_states(0)[0, 1, 1] == 1300 - 20
+
+
+def test_padded_core_holds_nothing():
+    """A padded core processes every event when it arrives, and a zero-weight event tests the neurons in its window."""
+    w = np.zeros((2, 1, 3, 3), dtype=np.int64)
+    w[0, 0, 1, 1] = 100
+    rb = _single(w, 20, pad=1)
+    rb.set_threshold(0, RAISED)
+    rb.send(0, [(0, 2, 2)] * 3)
+    assert rb.read_states(0)[0, 2, 2] == 300               # nothing held
+    rb.set_threshold(0, 50)
+    rb.send(0, [(0, 2, 2)])                                 # 400, fires once at 50, keeps 350
+    assert rb.read_states(0)[0, 2, 2] == 350
+    rb.send(0, [(1, 3, 2)])                                 # a zero-weight event whose window holds (2, 2): fires again
+    assert rb.read_states(0)[0, 2, 2] == 300
 
 
 def test_fast_raised_path_equals_per_event():

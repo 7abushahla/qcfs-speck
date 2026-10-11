@@ -12,7 +12,7 @@ send E1, then E2 (a zero-weight event at some position, or nothing), wait, read 
 Each trial runs three times (the deferral seen on 9 October was not reproducible run to run). Also: E1 followed by E2
 and then a wait of 1 s (does time release it?), and E2 sent in a separate write 0.3 s after E1 (does the write
 boundary matter?).
-Run from the repository root with the kit connected: Speck/.venv/bin/python Speck/h10_hold_release.py [h pad [threshold]]
+Run from the repository root with the kit connected: Speck/.venv/bin/python Speck/h10_hold_release.py [h pad [threshold [k]]]
 (with a threshold below 100, E1 makes the neuron fire and the release is read from the spike: is the test held?)
 Results in Speck/results/h10_hold_release.json.
 """
@@ -38,15 +38,15 @@ E2 = {"none": None, "same (0,0)": (0, 0), "right (1,0)": (1, 0), "down (0,1)": (
       "column 0 (0,16)": (0, 16), "corner (31,31)": (31, 31)}
 
 
-def main(h=32, pad=1, thr=RAISED):
-    conv = nn.Conv2d(2, 2, 3, padding=pad, bias=False)
+def main(h=32, pad=1, thr=RAISED, k=3):
+    conv = nn.Conv2d(2, 2, k, padding=pad, bias=False)
     conv.weight.data.zero_(); conv.weight.data[0, 0] = 100.0
     net = DynapcnnNetwork(nn.Sequential(conv, IAFSqueeze(batch_size=1, spike_threshold=20.0, min_v_mem=-32768.0)),
                           input_shape=(2, h, h), dvs_input=False, discretize=False)
 
     def modify(cfg):
         lyr = cfg.cnn_layers[0]
-        o = h + 2 * pad - 2
+        o = h + 2 * pad - k + 1
         lyr.neurons_initial_value = np.full((2, o, o), 0).tolist()
         lyr.threshold_high, lyr.threshold_low = thr, -32768
         lyr.return_to_zero, lyr.leak_enable, lyr.monitor_enable = False, False, True
@@ -76,8 +76,11 @@ def main(h=32, pad=1, thr=RAISED):
         write(0)
         return read()
 
-    res = dict(h=h, pad=pad, threshold=thr, trials={})
-    for name, pos in E2.items():
+    res = dict(h=h, pad=pad, threshold=thr, k=k, trials={})
+    e2 = dict(E2)
+    if (h - 1, h - 1) not in e2.values():
+        e2[f"last ({h - 1},{h - 1})"] = (h - 1, h - 1)
+    for name, pos in e2.items():
         if pos and max(pos) >= h:
             continue
         rows = []
@@ -88,13 +91,13 @@ def main(h=32, pad=1, thr=RAISED):
             inbuf.write(evs); time.sleep(0.3)
             sp = spikes00()
             rows.append(dict(start=start, spikes=sp, after=read()))
-        done = (lambda r: r["spikes"] == 1) if thr < 100 else (lambda r: r["after"] == 100)
+        done = (lambda r: r["spikes"] >= 1) if thr < 100 else (lambda r: r["after"] == 100)
         res["trials"][name] = dict(rows=rows, released=[done(r) for r in rows])
         print(name, res["trials"][name], flush=True)
     rows = []
     for rep in range(3):                                   # E1 then a far E2, then a long wait
         start = clean()
-        inbuf.write([spike(0, 0, 0, 0), spike(0, 1, 5, 5)]); time.sleep(1.0)
+        inbuf.write([spike(0, 0, 0, 0), spike(0, 1, min(5, h - 1), min(5, h - 1))]); time.sleep(1.0)
         rows.append(dict(start=start, after=read()))
     res["far_then_1s"] = rows
     rows = []
@@ -108,7 +111,7 @@ def main(h=32, pad=1, thr=RAISED):
     print("far then 1 s", res["far_then_1s"], "\nseparate writes", res["separate_writes"], flush=True)
     res["summary"] = {k: sum(v["released"]) for k, v in res["trials"].items()}
     out = json.loads(RESULTS.read_text()) if RESULTS.exists() else {}
-    out[f"h{h}_pad{pad}" + ("" if thr >= RAISED else f"_thr{thr}")] = res
+    out[f"h{h}_pad{pad}" + ("" if k == 3 else f"_k{k}") + ("" if thr >= RAISED else f"_thr{thr}")] = res
     RESULTS.write_text(json.dumps(out, indent=1))
     print(json.dumps(res["summary"]))
     samna.device.close_device(dk)

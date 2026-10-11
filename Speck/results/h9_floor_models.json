@@ -1,0 +1,462 @@
+{
+ "F_floor": {
+  "steps": [
+   {
+    "step": 0,
+    "neurons_at_a_limit": 0,
+    "neurons_can_saturate": 0,
+    "immediate": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_all": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_right": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_chip_rule": {
+     "states_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_specksim_rule": {
+     "states_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_chip_rule": {
+     "neurons_differ": 0,
+     "spikes": 0,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_specksim_rule": {
+     "neurons_differ": 0,
+     "spikes": 0,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "differing_neurons_immediate": []
+   },
+   {
+    "step": 1,
+    "neurons_at_a_limit": 4,
+    "neurons_can_saturate": 20,
+    "immediate": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_all": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_right": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_chip_rule": {
+     "states_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_specksim_rule": {
+     "states_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_chip_rule": {
+     "neurons_differ": 0,
+     "spikes": 0,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_specksim_rule": {
+     "neurons_differ": 0,
+     "spikes": 0,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "differing_neurons_immediate": []
+   },
+   {
+    "step": 2,
+    "neurons_at_a_limit": 66,
+    "neurons_can_saturate": 130,
+    "immediate": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_all": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_right": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_chip_rule": {
+     "states_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_specksim_rule": {
+     "states_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_chip_rule": {
+     "neurons_differ": 0,
+     "spikes": 0,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_specksim_rule": {
+     "neurons_differ": 0,
+     "spikes": 0,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "differing_neurons_immediate": []
+   },
+   {
+    "step": 3,
+    "neurons_at_a_limit": 195,
+    "neurons_can_saturate": 373,
+    "immediate": {
+     "neurons_differ": 6,
+     "outside_limit": 2,
+     "outside_can_saturate": 0
+    },
+    "deferred_all": {
+     "neurons_differ": 6,
+     "outside_limit": 2,
+     "outside_can_saturate": 0
+    },
+    "deferred_right": {
+     "neurons_differ": 6,
+     "outside_limit": 2,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_chip_rule": {
+     "states_differ": 6,
+     "outside_limit": 2,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_specksim_rule": {
+     "states_differ": 6,
+     "outside_limit": 2,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_chip_rule": {
+     "neurons_differ": 6,
+     "spikes": 0,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_specksim_rule": {
+     "neurons_differ": 6,
+     "spikes": 0,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "differing_neurons_immediate": [
+     {
+      "f": 4,
+      "y": 2,
+      "x": 28,
+      "chip": -32593,
+      "immediate": -32598
+     },
+     {
+      "f": 4,
+      "y": 8,
+      "x": 29,
+      "chip": -32595,
+      "immediate": -32598
+     },
+     {
+      "f": 4,
+      "y": 10,
+      "x": 16,
+      "chip": -32594,
+      "immediate": -32592
+     },
+     {
+      "f": 6,
+      "y": 15,
+      "x": 28,
+      "chip": -32587,
+      "immediate": -32583
+     },
+     {
+      "f": 12,
+      "y": 7,
+      "x": 29,
+      "chip": -32589,
+      "immediate": -32600
+     },
+     {
+      "f": 12,
+      "y": 10,
+      "x": 12,
+      "chip": -32588,
+      "immediate": -32578
+     }
+    ]
+   }
+  ],
+  "every_difference_at_a_limit": {
+   "immediate": false,
+   "deferred_all": false,
+   "deferred_right": false
+  },
+  "every_difference_can_saturate": {
+   "immediate": true,
+   "deferred_all": true,
+   "deferred_right": true
+  }
+ },
+ "C_ceiling": {
+  "steps": [
+   {
+    "step": 0,
+    "neurons_at_a_limit": 113,
+    "neurons_can_saturate": 399,
+    "immediate": {
+     "neurons_differ": 2,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_all": {
+     "neurons_differ": 2,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_right": {
+     "neurons_differ": 2,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_chip_rule": {
+     "states_differ": 15,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_specksim_rule": {
+     "states_differ": 94,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_chip_rule": {
+     "neurons_differ": 2,
+     "spikes": 16517,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_specksim_rule": {
+     "neurons_differ": 104,
+     "spikes": 16519,
+     "spikes_equal": false,
+     "outside_can_saturate": 0
+    },
+    "differing_neurons_immediate": [
+     {
+      "f": 11,
+      "y": 18,
+      "x": 22,
+      "chip": 2,
+      "immediate": 0
+     },
+     {
+      "f": 14,
+      "y": 28,
+      "x": 13,
+      "chip": 0,
+      "immediate": 4
+     }
+    ]
+   },
+   {
+    "step": 1,
+    "neurons_at_a_limit": 78,
+    "neurons_can_saturate": 231,
+    "immediate": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_all": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_right": {
+     "neurons_differ": 0,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_chip_rule": {
+     "states_differ": 34,
+     "outside_limit": 15,
+     "outside_can_saturate": 15
+    },
+    "specksim_free_specksim_rule": {
+     "states_differ": 165,
+     "outside_limit": 91,
+     "outside_can_saturate": 91
+    },
+    "specksim_local_chip_rule": {
+     "neurons_differ": 0,
+     "spikes": 16434,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_specksim_rule": {
+     "neurons_differ": 65,
+     "spikes": 16437,
+     "spikes_equal": false,
+     "outside_can_saturate": 0
+    },
+    "differing_neurons_immediate": []
+   },
+   {
+    "step": 2,
+    "neurons_at_a_limit": 47,
+    "neurons_can_saturate": 101,
+    "immediate": {
+     "neurons_differ": 3,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_all": {
+     "neurons_differ": 3,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_right": {
+     "neurons_differ": 3,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_chip_rule": {
+     "states_differ": 47,
+     "outside_limit": 34,
+     "outside_can_saturate": 34
+    },
+    "specksim_free_specksim_rule": {
+     "states_differ": 206,
+     "outside_limit": 165,
+     "outside_can_saturate": 165
+    },
+    "specksim_local_chip_rule": {
+     "neurons_differ": 3,
+     "spikes": 16382,
+     "spikes_equal": false,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_specksim_rule": {
+     "neurons_differ": 39,
+     "spikes": 16383,
+     "spikes_equal": false,
+     "outside_can_saturate": 0
+    },
+    "differing_neurons_immediate": [
+     {
+      "f": 2,
+      "y": 23,
+      "x": 31,
+      "chip": 8,
+      "immediate": 12
+     },
+     {
+      "f": 8,
+      "y": 1,
+      "x": 20,
+      "chip": 0,
+      "immediate": 7
+     },
+     {
+      "f": 8,
+      "y": 4,
+      "x": 20,
+      "chip": -32749,
+      "immediate": 19
+     }
+    ]
+   },
+   {
+    "step": 3,
+    "neurons_at_a_limit": 27,
+    "neurons_can_saturate": 56,
+    "immediate": {
+     "neurons_differ": 1,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_all": {
+     "neurons_differ": 1,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "deferred_right": {
+     "neurons_differ": 1,
+     "outside_limit": 0,
+     "outside_can_saturate": 0
+    },
+    "specksim_free_chip_rule": {
+     "states_differ": 50,
+     "outside_limit": 47,
+     "outside_can_saturate": 47
+    },
+    "specksim_free_specksim_rule": {
+     "states_differ": 231,
+     "outside_limit": 206,
+     "outside_can_saturate": 206
+    },
+    "specksim_local_chip_rule": {
+     "neurons_differ": 1,
+     "spikes": 16345,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "specksim_local_specksim_rule": {
+     "neurons_differ": 25,
+     "spikes": 16345,
+     "spikes_equal": true,
+     "outside_can_saturate": 0
+    },
+    "differing_neurons_immediate": [
+     {
+      "f": 8,
+      "y": 29,
+      "x": 18,
+      "chip": 0,
+      "immediate": 3
+     }
+    ]
+   }
+  ],
+  "every_difference_at_a_limit": {
+   "immediate": true,
+   "deferred_all": true,
+   "deferred_right": true
+  },
+  "every_difference_can_saturate": {
+   "immediate": true,
+   "deferred_all": true,
+   "deferred_right": true
+  }
+ }
+}

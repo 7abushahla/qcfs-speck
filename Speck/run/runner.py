@@ -25,18 +25,25 @@ mark. Schedule "completion" keeps a core raised until the core before it has fin
 of its input in one data phase, with the whole window's bias frames), then runs T check phases, each a zero-weight
 lattice frame on the mark channel.
 
-The chip holds a core's last event until the next event to that core arrives (Speck/h8_marker.py, Section 14 of the
-handoff), so each phase processes the event held from the core's previous phase first and its own last event only
-when the next phase begins, at the next phase's threshold. The phases are closed so that the held event is always one
-the schedule intends at that threshold: the data phase's held event is the first check event (processed at theta,
-its planned test), and the frame phase's held event is a mark (processed at the raised threshold in the next data
-phase, where a zero-weight event cannot fire anything). The marker listens to the mark channel (MARK_W at its tap)
-and to the check channel (CHECK_TO_MARKER), and is armed before every phase to cross on the last event processed: the
-mark in the data phase, the check at (0, 0) in the frame phase. So no mark is ever processed at theta and every real
-neuron is tested at theta exactly once per step, on every core and every map size. (The earlier closing, two marks at
-(0, 0) per phase, gave the neurons whose window holds (0, 0) two extra zero-weight tests at theta per step, which on a
-1x1 map is every neuron; step_reference(extra_tests=True) keeps that model for the record.) Backends that do not hold
-(Specksim) emulate the hold, and the integer reference models it, so every backend processes the same sequence.
+Whether a core holds its last event depends on the configuration, so the chip backend measures it per core when it
+loads (Core.hold). A core that does not hold adds and tests each event when it arrives, and every event, a zero-weight
+one included, tests every neuron in its window. A core that holds keeps its last event until the next event to that
+core arrives, wherever it lands, so a phase processes the event held from the core's previous phase first and its own
+last event only when the next phase begins, at that phase's threshold. Single-core probes (Speck/h10_hold_release.py):
+an unpadded core held, a padded one did not; the nine-core network with host routing: no core held (11 October).
+
+The phases are closed so that every real neuron is tested at theta exactly once per step, and no mark is processed at
+theta, on either kind of core. The marker listens to the mark channel (MARK_W at its tap) and to the check channel
+(CHECK_TO_MARKER) and is armed before every phase to cross on the last event the core processes in it.
+  no hold  the data phase ends with a mark (processed at the raised threshold, where it cannot fire; the marker
+           crosses on it); the frame phase is the check frame with its event at (0, 0) last (the marker crosses on it)
+  hold     the data phase ends with a mark and the first check event, which the core holds and processes at theta when
+           the frame phase starts, as its planned test; the frame phase ends with the check at (0, 0) and a mark, held
+           into the next data phase and processed at the raised threshold, where a zero-weight event cannot fire
+(The earlier closing, two marks at (0, 0) per phase, gave the neurons whose window holds (0, 0) two extra zero-weight
+tests at theta per step, which on a 1x1 map is every neuron; step_reference(extra_tests=True) keeps that model for the
+record.) Backends that do not hold (Specksim) emulate the hold on the cores that hold, and the integer reference models
+it, so every backend processes the same sequence.
 
 Saturation (the chip's rule, in every backend): during a raised phase a state at or past 32767 fires once and is set
 to 0 (h9_equality_probe.py, 11 October: a state of exactly 32767 fires when an event reaches it); every event clamps the state at threshold_low. The order of a step's events therefore matters for a neuron that
@@ -211,6 +218,7 @@ class Core:
     plan: BiasPlan
     first: bool
     last: bool
+    hold: bool | None = None  # measured by a backend that can (ChipBackend.load); None: the default by padding
 
     @property
     def theta(self): return int(self.layer.theta)
@@ -232,6 +240,14 @@ class Core:
 
     @property
     def pool_after(self): return self.layer.pool_after
+
+    @property
+    def holds(self):
+        """Whether the core holds its last event. A backend that runs on the chip measures it per core when it loads
+        (ChipBackend sets `hold`), since it depends on the configuration: in the single-core probes an unpadded core
+        held and a padded one did not (h10_hold_release.py); in the nine-core network with host routing no core held
+        (11 October). Without a measurement, the single-core finding is the default."""
+        return (self.pad == 0) if self.hold is None else self.hold
 
     def settle(self):
         return [(self.mark, x, y) for x, y in self.lattice]
@@ -368,8 +384,11 @@ class _CoreState:
         """Process a phase's events at the current threshold, holding the last one; returns the spikes emitted."""
         if not events:
             return []
-        seq = ([self.held] if self.held is not None else []) + list(events[:-1])
-        self.held = events[-1]
+        if self.c.holds:
+            seq = ([self.held] if self.held is not None else []) + list(events[:-1])
+            self.held = events[-1]
+        else:
+            seq = list(events)
         self.out = []
         if not (self.fast and self.thr >= RAISED and self._bulk_raised(seq)):
             for e in seq:
@@ -453,10 +472,14 @@ class Runner:
         self.thr[l] = value
 
     def _phase(self, l, events, threshold):
-        """Send one phase. The core holds the last event sent, so it processes the previously held event, then every
-        event but the last; the marker is armed so that it crosses on the last event processed (the phase's barrier)."""
+        """Send one phase. A core that holds processes the previously held event, then every event but the last; one that
+        does not processes exactly the phase's events. The marker is armed to cross on the last event processed (the
+        phase's barrier)."""
         c = self.cores[l]
-        seq = ([self.held[l]] if self.held[l] is not None else []) + list(events[:-1])
+        if c.holds:
+            seq = ([self.held[l]] if self.held[l] is not None else []) + list(events[:-1])
+        else:
+            seq = list(events)
         contrib = [c.marker_contrib(e) for e in seq]
         if not contrib or contrib[-1] <= 0:
             raise ValueError(f"core {l}: the last event processed in the phase does not reach the marker")
@@ -467,7 +490,7 @@ class Runner:
             b.arm_marker(l, value)
             b.send(l, events)
             res.append(b.wait_marker(l))
-        self.held[l] = events[-1]
+        self.held[l] = events[-1] if c.holds else None
         r = res[0]
         if self.shadow is not None:
             self._sh_spikes[l] += res[1]["spikes"]
@@ -546,13 +569,14 @@ class Runner:
         data = list(routed) if not (self.backend.routes_on_chip and l > 0) else []
         n_in = len(data)
         if self.schedule == "native":
-            # native streaming at theta: the phase closes on the check at (0, 0) and one mark, which is held and
-            # processed at theta when the next step's first event arrives (one zero-weight test of the neurons under
-            # (0, 0) per step; native is compared with its own order-aware reference, not with the step rule)
-            ev = data + c.plan.raised + c.frame_order(c.plan.check) + [c.mark_event()]
+            # native streaming at theta: the phase closes on the check at (0, 0); a core that holds also gets one mark,
+            # which is held and processed at theta when the next step's first event arrives (one zero-weight test of
+            # the neurons under (0, 0) per step; native is compared with its own order-aware reference)
+            tail = [c.mark_event()] if c.holds else []
+            ev = data + c.plan.raised + c.frame_order(c.plan.check) + tail
             sp, rec = self._phase(l, ev, c.theta)
             rec.update(input_events=n_in, bias_events=len(c.plan.raised) + len(c.plan.check), settle_events=0,
-                       check_events=0, mark_events=1)
+                       check_events=0, mark_events=len(tail))
             self._record_phase(out, l, t, "native", rec)
             spikes = sp
         else:
@@ -560,16 +584,19 @@ class Runner:
             # first check event, which the core holds and processes at theta when the frame phase starts; the frame
             # phase ends with the check at (0, 0) (the marker crosses on it) and a mark, held into the next data phase
             # and processed at the raised threshold. No mark is ever processed at theta.
+            # (a core that does not hold: data + bias + settle + mark, then the check frame, (0, 0) last)
             order = c.frame_order(c.plan.check)
-            ev = data + c.plan.raised + c.settle() + [c.mark_event(), order[0]]
+            h = c.holds
+            ev = data + c.plan.raised + c.settle() + [c.mark_event()] + ([order[0]] if h else [])
             sp1, rec1 = self._phase(l, ev, RAISED)
             rec1.update(input_events=n_in, bias_events=len(c.plan.raised), settle_events=len(c.lattice),
-                        check_events=1, mark_events=1)
+                        check_events=int(h), mark_events=1)
             self._record_phase(out, l, t, "data", rec1)
             self._set_threshold(l, c.theta)
-            sp2, rec2 = self._phase(l, order[1:] + [c.mark_event()], c.theta)
-            rec2.update(input_events=0, bias_events=0, settle_events=0, check_events=len(order) - 1, mark_events=1,
-                        register_writes=2)
+            ev2 = order[1:] + [c.mark_event()] if h else order
+            sp2, rec2 = self._phase(l, ev2, c.theta)
+            rec2.update(input_events=0, bias_events=0, settle_events=0, check_events=len(order) - int(h),
+                        mark_events=int(h), register_writes=2)
             self._record_phase(out, l, t, "frame", rec2)
             self._set_threshold(l, RAISED)
             spikes = sp1 + sp2
@@ -590,10 +617,11 @@ class Runner:
             data = routed if not (self.backend.routes_on_chip and l > 0) else []
             bias = (c.plan.raised + c.plan.check) * T
             order = c.frame_order(c.settle())            # the zero-weight check frame, on the mark channel
-            ev = list(data) + bias + c.settle() + [c.mark_event(), order[0]]
+            h = c.holds
+            ev = list(data) + bias + c.settle() + [c.mark_event()] + ([order[0]] if h else [])
             sp, rec = self._phase(l, ev, RAISED)
             rec.update(input_events=len(data), bias_events=len(bias), settle_events=len(c.lattice),
-                       check_events=1, mark_events=1)
+                       check_events=int(h), mark_events=1)
             self._record_phase(out, l, 0, "data", rec)
             overflow = sp
             self._set_threshold(l, c.theta)
@@ -601,10 +629,17 @@ class Runner:
             for t in range(T):
                 # each check phase closes with the next phase's first check event (held, processed at theta as part of
                 # that phase); the last closes with a mark, held until the core's next input at the raised threshold
-                tail = order[0] if t < T - 1 else c.mark_event()
-                sp2, rec2 = self._phase(l, order[1:] + [tail], c.theta)
-                rec2.update(input_events=0, bias_events=0, settle_events=0, check_events=len(order) - 1 + (t < T - 1),
-                            mark_events=int(t == T - 1), register_writes=(1 if t == 0 else 0) + (1 if t == T - 1 else 0))
+                # (a core that does not hold: each check phase is the whole frame, (0, 0) last)
+                if h:
+                    tail = order[0] if t < T - 1 else c.mark_event()
+                    ev2 = order[1:] + [tail]
+                else:
+                    ev2 = order
+                sp2, rec2 = self._phase(l, ev2, c.theta)
+                rec2.update(input_events=0, bias_events=0, settle_events=0,
+                            check_events=len(order) - 1 + (t < T - 1) if h else len(order),
+                            mark_events=int(h and t == T - 1),
+                            register_writes=(1 if t == 0 else 0) + (1 if t == T - 1 else 0))
                 self._record_phase(out, l, t, "check", rec2)
                 self._finish_step(l, t, sp2 + (overflow if t == 0 else []), out, compare_states)
                 if not c.last:

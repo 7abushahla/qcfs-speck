@@ -7,8 +7,9 @@ channel), and the host routes each core's spikes to the next core's input as the
 
 Three things the chip does that Specksim does not, emulated here so that the event sequence each core processes is
 the chip's:
-  the hold   the chip holds a core's last event until the next event to that core arrives; the backend holds the last
-             event of every send and processes it at the start of the next send to that core
+  the hold   an unpadded core holds its last event until the next event to that core arrives (a padded one does
+             not, h10_hold_release.py); for those cores the backend holds the last event of every send and processes
+             it at the start of the next send to that core
   the reset  a state at or past 32767 at the raised threshold fires once and is set to 0 (ChipRuleLayer's replay);
              a raised phase in which only the marker crossed is not replayed (the marker is re-armed before every
              phase, so its state after the crossing does not matter)
@@ -151,7 +152,7 @@ class SpecksimBackend:
         if not events:
             return
         events = list(events)
-        if self.hold:
+        if self.hold and self.cores[core].holds:              # only the unpadded cores hold (h10_hold_release.py)
             seq = ([self.held[core]] if self.held[core] is not None else []) + events[:-1]
             self.held[core] = events[-1]
         else:
