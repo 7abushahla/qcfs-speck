@@ -1,5 +1,5 @@
 {
- "date": "2026-10-11T15:27:43",
+ "date": "2026-10-11T16:00:34",
  "rungs": [
   {
    "case": "a_h8_one_core_32x32x16",
@@ -14,7 +14,7 @@
    "dead_spikes": 0,
    "neuron_steps": 98304,
    "replayed_phases": 0,
-   "seconds": 0.52,
+   "seconds": 0.79,
    "spikes_per_layer": [
     11484
    ],
@@ -30,7 +30,7 @@
     "local_mismatch_unsaturated": 0,
     "saturated_neuron_steps": 0,
     "neuron_steps": 98304,
-    "no_extra_tests_mismatch": 0
+    "extra_tests_model_mismatch": 0
    },
    "exact": true,
    "h8_specksim_recorded_spikes": [
@@ -49,8 +49,8 @@
     1554,
     1396
    ],
-   "vs_h8_specksim_step_rule_spike_mismatch": 0,
-   "vs_h8_marker_modeled_step_mismatch": 0
+   "vs_h8_specksim_step_rule_mismatch": 0,
+   "vs_h8_marker_two_extra_tests_mismatch": 0
   },
   {
    "case": "b_two_core_chain_pool",
@@ -65,10 +65,10 @@
    "dead_spikes": 0,
    "neuron_steps": 10360,
    "replayed_phases": 0,
-   "seconds": 0.5,
+   "seconds": 0.51,
    "spikes_per_layer": [
-    4717,
-    43
+    4557,
+    20
    ],
    "saturated_neuron_steps_per_layer": [
     0,
@@ -83,14 +83,14 @@
     "local_mismatch_unsaturated": 0,
     "saturated_neuron_steps": 0,
     "neuron_steps": 10360,
-    "no_extra_tests_mismatch": 159
+    "extra_tests_model_mismatch": 159
    },
    "exact": true,
    "bias_plans": [
     {
      "mode": "uniform",
      "frames": 2,
-     "exact": false
+     "exact": true
     },
     {
      "mode": "taps",
@@ -111,33 +111,33 @@
    "markers_ok": true,
    "dead_spikes": 0,
    "neuron_steps": 4144,
-   "replayed_phases": 12,
-   "seconds": 8.23,
+   "replayed_phases": 11,
+   "seconds": 9.06,
    "spikes_per_layer": [
-    2942,
-    62
-   ],
-   "saturated_neuron_steps_per_layer": [
-    594,
+    2666,
     28
    ],
-   "ceiling_events": 220,
-   "floor_events": 30805,
+   "saturated_neuron_steps_per_layer": [
+    595,
+    26
+   ],
+   "ceiling_events": 219,
+   "floor_events": 30396,
    "step_level": {
-    "free_spike_mismatch": 206,
-    "free_state_mismatch": 848,
-    "local_mismatch": 419,
+    "free_spike_mismatch": 202,
+    "free_state_mismatch": 849,
+    "local_mismatch": 418,
     "local_mismatch_unsaturated": 0,
-    "saturated_neuron_steps": 622,
+    "saturated_neuron_steps": 621,
     "neuron_steps": 4144,
-    "no_extra_tests_mismatch": 342
+    "extra_tests_model_mismatch": 337
    },
    "exact": true,
    "bias_plans": [
     {
      "mode": "uniform",
      "frames": 2,
-     "exact": false
+     "exact": true
     },
     {
      "mode": "taps",

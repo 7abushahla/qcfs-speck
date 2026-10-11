@@ -1,8 +1,9 @@
 """Threshold-scheduled execution of an integer SNN on Speck cores, independent of the backend that runs the cores.
 
 One core per weight layer. Each core holds an extended kernel: the layer's int8 kernel plus three control features.
-  marker     one extra output feature (index cout), fed by the mark channel with MARK_W at the tap that a mark event at
-             (0, 0) hits for the neuron at (0, 0); on the chip its exit spike is the phase barrier
+  marker     one extra output feature (index cout), fed by the mark channel with MARK_W and by the check channel with
+             CHECK_TO_MARKER at the tap that an event at (0, 0) hits for the neuron at (0, 0); on the chip its exit
+             spike is the phase barrier
   check      one extra input channel whose kernel entry for output feature f is the bias b_f (at every tap of a
              convolution, so the lattice delivers b_f to every neuron once); the check frame adds the bias and tests
   mark       one extra input channel that carries the two marks closing a phase and the settle frame; zero weight to
@@ -16,19 +17,26 @@ Per core and time step (schedule "step"):
                every spike of core l-1 in this step, real and marker, each moved by the 2x2 sum pool when core l-1
                pools, a pooled count c delivered as c events), then the raised bias frames (extra frames on the check
                channel when |b_f| > 127, which add without testing), the settle frame (mark-channel events on the
-               lattice) and two marks at (0, 0)
-  frame phase  threshold theta; the check frame (check-channel events on the lattice, each neuron touched once) and two
-               marks; then the threshold is raised again
-Schedule "native" keeps every core at theta and sends, per core and step, the input events, all bias frames and two
-marks. Schedule "completion" keeps a core raised until the core before it has finished all T steps (core 0: T copies
+               lattice), one mark at (0, 0) and the first event of the check frame
+  frame phase  threshold theta; the rest of the check frame (check-channel events on the lattice, each neuron touched
+               once), its event at (0, 0) last, and one mark; then the threshold is raised again
+Schedule "native" keeps every core at theta and sends, per core and step, the input events, all bias frames and one
+mark. Schedule "completion" keeps a core raised until the core before it has finished all T steps (core 0: T copies
 of its input in one data phase, with the whole window's bias frames), then runs T check phases, each a zero-weight
-lattice frame on the mark channel and two marks.
+lattice frame on the mark channel.
 
-The chip holds a core's last event until the next event to that core arrives, so the second mark of a phase is
-processed at the start of that core's next phase, at the next phase's threshold. Backends that do not hold (Specksim)
-emulate it, and the integer reference models it, so every backend processes the same event sequence. Consequence: the
-neurons whose window contains (0, 0) receive two extra zero-weight tests at theta per step (the held mark of the data
-phase, before the check, and the first mark of the frame phase, after it).
+The chip holds a core's last event until the next event to that core arrives (Speck/h8_marker.py, Section 14 of the
+handoff), so each phase processes the event held from the core's previous phase first and its own last event only
+when the next phase begins, at the next phase's threshold. The phases are closed so that the held event is always one
+the schedule intends at that threshold: the data phase's held event is the first check event (processed at theta,
+its planned test), and the frame phase's held event is a mark (processed at the raised threshold in the next data
+phase, where a zero-weight event cannot fire anything). The marker listens to the mark channel (MARK_W at its tap)
+and to the check channel (CHECK_TO_MARKER), and is armed before every phase to cross on the last event processed: the
+mark in the data phase, the check at (0, 0) in the frame phase. So no mark is ever processed at theta and every real
+neuron is tested at theta exactly once per step, on every core and every map size. (The earlier closing, two marks at
+(0, 0) per phase, gave the neurons whose window holds (0, 0) two extra zero-weight tests at theta per step, which on a
+1x1 map is every neuron; step_reference(extra_tests=True) keeps that model for the record.) Backends that do not hold
+(Specksim) emulate the hold, and the integer reference models it, so every backend processes the same sequence.
 
 Saturation (the chip's rule, in every backend): during a raised phase a state strictly past 32767 fires once and is set
 to 0; every event clamps the state at threshold_low. The order of a step's events therefore matters for a neuron that
@@ -56,6 +64,7 @@ CEIL = 32767          # a state strictly past this fires once and is set to 0 du
 RAISED = 32767        # the raised threshold; a state equal to it does not fire
 FLOOR = -32768        # threshold_low, the floor clamp
 MARK_W = 127          # the marker's tap on the mark channel
+CHECK_TO_MARKER = 1   # the marker's tap on the check channel
 W_MAX = 127           # int8 kernel range used for the bias entries
 
 
@@ -227,11 +236,28 @@ class Core:
     def settle(self):
         return [(self.mark, x, y) for x, y in self.lattice]
 
+    def mark_event(self):
+        return (self.mark, 0, 0)
+
     def marks(self):
-        return [(self.mark, 0, 0), (self.mark, 0, 0)]
+        return [self.mark_event(), self.mark_event()]
+
+    def frame_order(self, events):
+        """A check frame ordered for the phase boundary: the event at (0, 0), which reaches the marker, goes last."""
+        first = [e for e in events if (e[1], e[2]) != (0, 0)]
+        return first + [e for e in events if (e[1], e[2]) == (0, 0)]
+
+    def marker_contrib(self, e):
+        """What an input event adds to the marker neuron at (0, 0)."""
+        ch, x, y = e
+        ky, kx = y + self.pad, x + self.pad
+        return int(self.W[self.marker, ch, ky, kx]) if 0 <= ky < self.k and 0 <= kx < self.k else 0
 
 
-def build_cores(layers):
+def build_cores(layers, round_bias=False):
+    """The cores of a network. A frame-shared bias (uniform plan) must already be a multiple of its frame count, as the
+    training's integer_bias() makes it; round_bias=True rounds it instead, ONLY for checkpoints trained before the bias
+    was quantized to the frame count (the delivered bias then differs from the trained one, see deployed_layers)."""
     cores = []
     last = len(layers) - 1
     for l, L in enumerate(layers):
@@ -243,10 +269,18 @@ def build_cores(layers):
         check, mark = nin - 2, nin - 1
         nout = cout + 1 + (2 if l < last else 0)
         plan = bias_plan(L.bias.numpy(), L.in_hw, k, L.pad, L.out_hw, check)
+        if not plan.exact and not round_bias:
+            bad = int((plan.delivered != L.bias.numpy()).sum())
+            raise ValueError(f"{L.name}: {bad} biases are not multiples of the frame count {plan.frames}, so the chip "
+                             "cannot deliver them; train with the frame-quantized bias, or pass round_bias=True "
+                             "(legacy checkpoints only)")
         W = np.zeros((nout, nin, k, k), dtype=np.int64)
         W[:cout, :cin] = L.w.numpy()
         W[:cout, check] = plan.kernel
         W[cout, mark, L.pad, L.pad] = MARK_W          # a mark at (0, 0) reaches the marker at (0, 0) through tap (pad, pad)
+        # the check event at (0, 0) closes the frame phase, so it also reaches the marker; one unit is enough for the
+        # crossing and keeps the arming value inside int16 when a completion data phase carries T n bias frames
+        W[cout, check, L.pad, L.pad] = CHECK_TO_MARKER
         if int(np.abs(W).max()) > 127:
             raise ValueError(f"{L.name}: extended kernel exceeds int8")
         cores.append(Core(l, L, W, cin, cout, nin, nout, marker_in, check, mark, cout,
@@ -278,6 +312,8 @@ class _CoreState:
         self.held = None
         self.out = []
         self.sat = np.zeros_like(self.v, dtype=bool)        # neuron-steps at the ceiling or the floor
+        self.theta_tests = np.zeros_like(self.v)             # events processed at theta, per neuron
+        self.marks_at_theta = 0                              # mark-channel events processed at theta
         self.ceil_events = self.floor_events = self.theta_over = 0
 
     def _event(self, e):
@@ -296,6 +332,9 @@ class _CoreState:
                 self.sat[:, oy0:oy1, ox0:ox1] |= fire
                 self.ceil_events += int(fire[:self.c.cout].sum())      # real features (the marker crosses by design)
         else:
+            self.theta_tests[:, oy0:oy1, ox0:ox1] += 1
+            if c == self.c.mark:
+                self.marks_at_theta += 1
             if (v > CEIL).any():
                 self.theta_over += int((v > CEIL).sum())    # a 16-bit overflow during a check; not expected
             fire = v >= self.thr
@@ -394,11 +433,11 @@ class Runner:
     """Runs integer layers on a backend under a schedule; optionally drives a shadow backend (the order-aware
     reference) with the same events and compares every neuron after every phase and step."""
 
-    def __init__(self, layers, backend, schedule="step", shadow=None, k=4):
+    def __init__(self, layers, backend, schedule="step", shadow=None, k=4, round_bias=False):
         if schedule not in ("native", "step", "completion"):
             raise ValueError(schedule)
         self.layers, self.schedule, self.k = layers, schedule, k
-        self.cores = build_cores(layers)
+        self.cores = build_cores(layers, round_bias)
         self.backend, self.shadow = backend, shadow
         backend.load(self.cores)
         if shadow is not None:
@@ -413,22 +452,26 @@ class Runner:
             b.set_threshold(l, value)
         self.thr[l] = value
 
-    def _phase(self, l, events, threshold, marker_hits_before):
-        """Arm the marker so that the phase's first mark crosses the threshold, send events + two marks, wait."""
+    def _phase(self, l, events, threshold):
+        """Send one phase. The core holds the last event sent, so it processes the previously held event, then every
+        event but the last; the marker is armed so that it crosses on the last event processed (the phase's barrier)."""
         c = self.cores[l]
-        hits = marker_hits_before + (1 if self.held[l] else 0)
-        value = (threshold + 1 if threshold >= RAISED else threshold) - MARK_W * (hits + 1)
+        seq = ([self.held[l]] if self.held[l] is not None else []) + list(events[:-1])
+        contrib = [c.marker_contrib(e) for e in seq]
+        if not contrib or contrib[-1] <= 0:
+            raise ValueError(f"core {l}: the last event processed in the phase does not reach the marker")
+        value = (threshold + 1 if threshold >= RAISED else threshold) - sum(contrib)
         t0 = time.perf_counter()
         res = []
         for b in self._all():
             b.arm_marker(l, value)
-            b.send(l, events + c.marks())
+            b.send(l, events)
             res.append(b.wait_marker(l))
-        self.held[l] = True
+        self.held[l] = events[-1]
         r = res[0]
         if self.shadow is not None:
             self._sh_spikes[l] += res[1]["spikes"]
-        rec = dict(threshold=int(threshold), events=len(events) + 2, marker_ok=r["ok"], host_ms=r["host_ms"],
+        rec = dict(threshold=int(threshold), events=len(events), marker_ok=r["ok"], host_ms=r["host_ms"],
                    chip_us=r["chip_us"], wall_ms=1e3 * (time.perf_counter() - t0))
         if self.shadow is not None:
             a = counts_of(r["spikes"], c.nout, c.out_hw)[:c.cout + 1]
@@ -450,7 +493,7 @@ class Runner:
         nL = len(self.cores)
         for b in self._all():
             b.reset()
-        self.held = [False] * nL
+        self.held = [None] * nL
         self.thr = [RAISED] * nL
         self._sh_spikes = [[] for _ in range(nL)]
         if self.schedule == "native":
@@ -503,21 +546,29 @@ class Runner:
         data = list(routed) if not (self.backend.routes_on_chip and l > 0) else []
         n_in = len(data)
         if self.schedule == "native":
-            ev = data + c.plan.raised + c.plan.check
-            sp, rec = self._phase(l, ev, c.theta, 0)
+            # native streaming at theta: the phase closes on the check at (0, 0) and one mark, which is held and
+            # processed at theta when the next step's first event arrives (one zero-weight test of the neurons under
+            # (0, 0) per step; native is compared with its own order-aware reference, not with the step rule)
+            ev = data + c.plan.raised + c.frame_order(c.plan.check) + [c.mark_event()]
+            sp, rec = self._phase(l, ev, c.theta)
             rec.update(input_events=n_in, bias_events=len(c.plan.raised) + len(c.plan.check), settle_events=0,
-                       check_events=0, mark_events=2)
+                       check_events=0, mark_events=1)
             self._record_phase(out, l, t, "native", rec)
             spikes = sp
         else:
-            ev = data + c.plan.raised + c.settle()
-            sp1, rec1 = self._phase(l, ev, RAISED, 1)            # the settle event at (0, 0) adds MARK_W to the marker
+            # the data phase ends with a mark (processed here, at the raised threshold, where it cannot fire) and the
+            # first check event, which the core holds and processes at theta when the frame phase starts; the frame
+            # phase ends with the check at (0, 0) (the marker crosses on it) and a mark, held into the next data phase
+            # and processed at the raised threshold. No mark is ever processed at theta.
+            order = c.frame_order(c.plan.check)
+            ev = data + c.plan.raised + c.settle() + [c.mark_event(), order[0]]
+            sp1, rec1 = self._phase(l, ev, RAISED)
             rec1.update(input_events=n_in, bias_events=len(c.plan.raised), settle_events=len(c.lattice),
-                        check_events=0, mark_events=2)
+                        check_events=1, mark_events=1)
             self._record_phase(out, l, t, "data", rec1)
             self._set_threshold(l, c.theta)
-            sp2, rec2 = self._phase(l, list(c.plan.check), c.theta, 0)
-            rec2.update(input_events=0, bias_events=0, settle_events=0, check_events=len(c.plan.check), mark_events=2,
+            sp2, rec2 = self._phase(l, order[1:] + [c.mark_event()], c.theta)
+            rec2.update(input_events=0, bias_events=0, settle_events=0, check_events=len(order) - 1, mark_events=1,
                         register_writes=2)
             self._record_phase(out, l, t, "frame", rec2)
             self._set_threshold(l, RAISED)
@@ -538,18 +589,22 @@ class Runner:
         for l, c in enumerate(self.cores):
             data = routed if not (self.backend.routes_on_chip and l > 0) else []
             bias = (c.plan.raised + c.plan.check) * T
-            ev = list(data) + bias + c.settle()
-            sp, rec = self._phase(l, ev, RAISED, 1)
+            order = c.frame_order(c.settle())            # the zero-weight check frame, on the mark channel
+            ev = list(data) + bias + c.settle() + [c.mark_event(), order[0]]
+            sp, rec = self._phase(l, ev, RAISED)
             rec.update(input_events=len(data), bias_events=len(bias), settle_events=len(c.lattice),
-                       check_events=0, mark_events=2)
+                       check_events=1, mark_events=1)
             self._record_phase(out, l, 0, "data", rec)
             overflow = sp
             self._set_threshold(l, c.theta)
             nxt = route_spikes(sp, c.pool_after, c.cout + 1) if not c.last else []
             for t in range(T):
-                sp2, rec2 = self._phase(l, c.settle(), c.theta, 1)     # the lattice event at (0, 0) feeds the marker
-                rec2.update(input_events=0, bias_events=0, settle_events=0, check_events=len(c.lattice),
-                            mark_events=2, register_writes=(1 if t == 0 else 0) + (1 if t == T - 1 else 0))
+                # each check phase closes with the next phase's first check event (held, processed at theta as part of
+                # that phase); the last closes with a mark, held until the core's next input at the raised threshold
+                tail = order[0] if t < T - 1 else c.mark_event()
+                sp2, rec2 = self._phase(l, order[1:] + [tail], c.theta)
+                rec2.update(input_events=0, bias_events=0, settle_events=0, check_events=len(order) - 1 + (t < T - 1),
+                            mark_events=int(t == T - 1), register_writes=(1 if t == 0 else 0) + (1 if t == T - 1 else 0))
                 self._record_phase(out, l, t, "check", rec2)
                 self._finish_step(l, t, sp2 + (overflow if t == 0 else []), out, compare_states)
                 if not c.last:
@@ -565,11 +620,12 @@ def _ceiling_rule(m):
     return np.where(o, 0, m), o
 
 
-def step_reference(cores, x0, T, extra_tests=True, low=FLOOR):
-    """deploy/reference.py's step rule on the delivered biases, with the chip's saturation applied to the step's total
-    and the modeled extra tests: per step and layer, m = v + K x + raised bias (ceiling and floor on the total), then
-    for the mark-window neurons one test at theta, then the check bias and the test, then one more test for the
-    mark-window neurons; the floor clamps the result. Spikes = the overflow plus every test that fired."""
+def step_reference(cores, x0, T, extra_tests=False, low=FLOOR):
+    """deploy/reference.py's step rule on the delivered biases, with the chip's saturation applied to the step's total:
+    per step and layer, m = v + K x + raised bias (ceiling and floor on the total), then the check bias and the one
+    test at theta; the floor clamps the result. Spikes = the overflow plus the test. extra_tests (a bool, or one per
+    layer) adds the two zero-weight tests per step of the mark-window neurons that the earlier phase closing (two
+    marks at (0, 0) per phase) caused: one before the check, one after; kept to measure what they did."""
     nL = len(cores)
     x0s = x0 if isinstance(x0, list) else [x0] * T
     v = [np.full((c.cout, c.out_hw, c.out_hw), c.v0, dtype=np.int64) for c in cores]
@@ -579,13 +635,14 @@ def step_reference(cores, x0, T, extra_tests=True, low=FLOOR):
         x = x0s[t]
         for l, c in enumerate(cores):
             I = np.rint(c.layer.conv(torch.as_tensor(x)).numpy()).astype(np.int64)
-            s, v[l] = step_core(c, v[l], I, extra_tests, low)
+            et = extra_tests[l] if isinstance(extra_tests, (list, tuple)) else extra_tests
+            s, v[l] = step_core(c, v[l], I, et, low)
             spikes[l][t], states[l][t] = s, v[l].copy()
             x = sum_pool(torch.as_tensor(s), c.pool_after).numpy() if c.pool_after > 1 else s
     return spikes, states
 
 
-def step_core(c, v, I, extra_tests=True, low=FLOOR):
+def step_core(c, v, I, extra_tests=False, low=FLOOR):
     """One layer, one step of step_reference, given the previous state and the kernel contributions I."""
     rs, cs = c.plan.raised_sum[:, None, None], c.plan.check_sum[:, None, None]
     m = v + I + rs
@@ -604,13 +661,15 @@ def step_core(c, v, I, extra_tests=True, low=FLOOR):
 
 
 def compare_step_level(cores, x0, run, T, low=FLOOR):
-    """Agreement of a 'step' run with the step-level rule. 'free': step_reference run on its own; 'local': each layer
-    and step fed the run's own previous state and input, so a disagreement stays where it arises. A local
-    disagreement on a neuron-step that did not saturate is a failure; the ones that saturated are counted."""
+    """Agreement of a 'step' run with the step-level rule (the QCFS rule with the chip's saturation per step, no extra
+    tests). 'free': step_reference run on its own; 'local': each layer and step fed the run's own previous state and
+    input, so a disagreement stays where it arises. A local disagreement on a neuron-step that did not saturate is a
+    failure; the ones that saturated are counted. 'extra_tests_model_mismatch' counts the neuron-steps where the old
+    closing's extra tests would have changed the spikes."""
     res = dict(free_spike_mismatch=0, free_state_mismatch=0, local_mismatch=0, local_mismatch_unsaturated=0,
-               saturated_neuron_steps=0, neuron_steps=0, no_extra_tests_mismatch=0)
-    fs, fv = step_reference(cores, x0, T, True, low)
-    ns, _ = step_reference(cores, x0, T, False, low)
+               saturated_neuron_steps=0, neuron_steps=0, extra_tests_model_mismatch=0)
+    fs, fv = step_reference(cores, x0, T, False, low)
+    es, _ = step_reference(cores, x0, T, True, low)
     for l, c in enumerate(cores):
         v_prev = np.full((c.cout, c.out_hw, c.out_hw), c.v0, dtype=np.int64)
         for t in range(T):
@@ -618,7 +677,7 @@ def compare_step_level(cores, x0, run, T, low=FLOOR):
             res["neuron_steps"] += cnt.size
             res["free_spike_mismatch"] += int((fs[l][t] != cnt).sum())
             res["free_state_mismatch"] += int((fv[l][t] != st).sum())
-            res["no_extra_tests_mismatch"] += int((ns[l][t] != cnt).sum())
+            res["extra_tests_model_mismatch"] += int((es[l][t] != cnt).sum())
             if l == 0:
                 x = x0[t] if isinstance(x0, list) else x0
             else:
@@ -626,7 +685,7 @@ def compare_step_level(cores, x0, run, T, low=FLOOR):
                 pc = cores[l - 1]
                 x = sum_pool(torch.as_tensor(p), pc.pool_after).numpy() if pc.pool_after > 1 else p
             I = np.rint(c.layer.conv(torch.as_tensor(x)).numpy()).astype(np.int64)
-            s, v = step_core(c, v_prev, I, True, low)
+            s, v = step_core(c, v_prev, I, False, low)
             bad = (s != cnt) | (v != st)
             sat = run["saturation"][l][t]
             sat = np.zeros_like(bad) if sat is None else sat

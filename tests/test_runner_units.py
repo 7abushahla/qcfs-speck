@@ -9,7 +9,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Speck"))
 from deploy.layers import Layer  # noqa: E402
-from run.runner import (FLOOR, MARK_W, RAISED, ReferenceBackend, Runner, bias_plan, build_cores,  # noqa: E402
+from run.runner import (CHECK_TO_MARKER, FLOOR, MARK_W, RAISED, ReferenceBackend, Runner, bias_plan, build_cores,  # noqa: E402
                         compare_step_level, lattice, mark_window, pool_events, route_spikes, split_magnitude,
                         touch_counts)
 
@@ -105,7 +105,7 @@ def _layers_small(seed=0, bias=True):
     def w(*s, m=20):
         return torch.randint(-m, m + 1, s, generator=g)
     b = (lambda n, m: torch.randint(-m, m + 1, (n,), generator=g)) if bias else (lambda n, m: torch.zeros(n, dtype=torch.long))
-    return [Layer("c1", w(4, 3, 3, 3), 60, 30, 1, 1, 8, 8, 2, b(4, 140)),
+    return [Layer("c1", w(4, 3, 3, 3), 60, 30, 1, 1, 8, 8, 2, 2 * b(4, 70)),     # two uniform frames: even biases
             Layer("c2", w(5, 4, 3, 3), 40, 20, 1, 1, 4, 4, 2, b(5, 30)),
             Layer("fc", w(6, 5, 2, 2), 30, 15, 1, 0, 2, 1, 1, b(6, 300))]
 
@@ -118,7 +118,8 @@ def test_extended_kernels():
     assert (c2.nin, c2.nout) == (8, 7)
     for c in cores:
         assert c.W[c.marker, c.mark, c.pad, c.pad] == MARK_W
-        assert np.count_nonzero(c.W[c.marker]) == 1                # the marker listens to the mark channel only
+        assert c.W[c.marker, c.check, c.pad, c.pad] == CHECK_TO_MARKER
+        assert np.count_nonzero(c.W[c.marker]) == 2                # the marker listens to the mark and check channels
         assert not c.W[:c.cout, c.mark].any()                      # the mark channel is zero to real features
         assert not c.W[c.cout + 1:].any()                          # dead features have zero kernels
         if c.marker_in is not None:
@@ -177,7 +178,7 @@ def test_fast_raised_path_equals_per_event():
 
 def test_bias_delivered_per_step():
     """One step of a zero-input core adds exactly the delivered bias (a high threshold keeps every neuron silent)."""
-    for (h, k, p, out_hw), b in (((8, 3, 1, 8), [300, -250, 5]), ((4, 4, 0, 1), [552, -300, 7])):
+    for (h, k, p, out_hw), b in (((8, 3, 1, 8), [300, -249, 6]), ((4, 4, 0, 1), [552, -300, 7])):
         L = Layer("b", torch.zeros(3, 1, k, k, dtype=torch.long), 30000, 0, 1, p, h, out_hw, 1, torch.tensor(b))
         r = Runner([L], ReferenceBackend(), "step")
         res = r.run([[]], 1)
@@ -212,14 +213,14 @@ def test_two_consecutive_1x1_layers():
         return torch.randint(-m, m + 1, s, generator=g)
     layers = [Layer("c1", w(4, 12, 3, 3), 60, 30, 1, 1, 8, 8, 2, w(4, m=100)),
               Layer("fc1", w(6, 4, 4, 4), 50, 25, 1, 0, 4, 1, 1, w(6, m=400)),
-              Layer("fc2", w(5, 6, 1, 1, m=60), 40, 20, 1, 0, 1, 1, 1, w(5, m=200)),
+              Layer("fc2", w(5, 6, 1, 1, m=60), 40, 20, 1, 0, 1, 1, 1, 2 * w(5, m=100)),
               Layer("out", w(3, 5, 1, 1, m=60), 30, 15, 1, 0, 1, 1, 1, w(3, m=90))]
     cores = build_cores(layers)
     for c in cores[1:]:
         assert c.lattice == [(0, 0)] and c.out_hw == 1
         assert (touch_counts(c.plan.check, c.in_hw, c.k, 1, c.pad, 1) == 1).all()
         assert mark_window(c.k, c.pad, 1).tolist() == [[True]]
-        assert c.W[c.marker, c.mark, 0, 0] == MARK_W
+        assert c.W[c.marker, c.mark, 0, 0] == MARK_W and c.W[c.marker, c.check, 0, 0] == CHECK_TO_MARKER
     assert [c.plan.mode for c in cores] == ["uniform", "taps", "uniform", "uniform"]
     assert (cores[2].nin, cores[2].nout, cores[3].nin, cores[3].nout) == (6 + 3, 5 + 3, 5 + 3, 3 + 1)
     from run.runner import image_planes
@@ -230,6 +231,47 @@ def test_two_consecutive_1x1_layers():
         assert out["markers_ok"] and out["dead_spikes"] == 0
         cmp = compare_step_level(r.cores, image_planes(img, 4), out, T)
         assert cmp["local_mismatch_unsaturated"] == 0 and cmp["free_spike_mismatch"] == 0, cmp
+
+
+def test_undeliverable_bias_refused_unless_legacy_rounding():
+    L = Layer("c", torch.zeros(3, 1, 3, 3, dtype=torch.long), 100, 50, 1, 1, 8, 8, 1, torch.tensor([300, -201, 4]))
+    try:
+        build_cores([L])
+    except ValueError as ex:
+        assert "frame count" in str(ex)
+    else:
+        raise AssertionError("an odd bias on two uniform frames must be refused")
+    c = build_cores([L], round_bias=True)[0]
+    assert c.plan.frames == 3 and c.plan.delivered.tolist() == [300, -201, 3]
+    build_cores([Layer("c", L.w, 100, 50, 1, 1, 8, 8, 1, torch.tensor([300, -201, 3]))])    # multiples of 3: accepted
+
+
+def test_one_test_per_neuron_and_step_no_mark_at_theta():
+    """Under 'step' and 'completion' every real neuron is processed at theta exactly once per step (its planned check),
+    and under 'step' no mark-channel event is ever processed at theta, on padded maps and on consecutive 1x1 maps; the runner equals the step rule."""
+    g = torch.Generator().manual_seed(11)
+    def w(*s, m=30):
+        return torch.randint(-m, m + 1, s, generator=g)
+    layers = [Layer("c1", w(4, 12, 3, 3), 60, 30, 1, 1, 8, 8, 2, 2 * w(4, m=100)),
+              Layer("c2", w(5, 4, 3, 3), 50, 25, 1, 1, 4, 4, 2, w(5, m=100)),
+              Layer("fc1", w(6, 5, 2, 2), 50, 25, 1, 0, 2, 1, 1, w(6, m=300)),
+              Layer("fc2", w(5, 6, 1, 1, m=60), 40, 20, 1, 0, 1, 1, 1, w(5, m=100)),
+              Layer("out", w(3, 5, 1, 1, m=60), 30, 15, 1, 0, 1, 1, 1, w(3, m=90))]
+    img = torch.randint(0, 16, (3, 8, 8), generator=g)
+    from run.runner import image_planes
+    T = 6
+    for schedule in ("step", "completion"):
+        rb = ReferenceBackend()
+        r = Runner(layers, rb, schedule, k=4)
+        out = r.run(img, T)
+        assert out["markers_ok"] and out["dead_spikes"] == 0
+        for c, st in zip(r.cores, rb.st):
+            if schedule == "step":     # completion's zero-weight check frame is itself on the mark channel
+                assert st.marks_at_theta == 0, (schedule, c.layer.name)
+            assert (st.theta_tests[:c.cout] == T).all(), (schedule, c.layer.name, np.unique(st.theta_tests[:c.cout]))
+        if schedule == "step":
+            cmp = compare_step_level(r.cores, image_planes(img, 4), out, T)
+            assert cmp["free_spike_mismatch"] == 0 and cmp["free_state_mismatch"] == 0, cmp
 
 
 if __name__ == "__main__":

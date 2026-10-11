@@ -2,27 +2,67 @@
  "export": "vgg9fc_L8_s42_layers.pt",
  "arch": "vgg9fc_speck",
  "n": 1000,
+ "round_bias_legacy": true,
  "T": {
   "2": {
-   "plain_trained_bias": 25.0,
-   "plain_delivered_bias": 24.4,
-   "modeled": 30.3,
-   "ties_modeled": 630,
-   "decisions_changed_by_extra_tests": 285
+   "accuracy": {
+    "trained_bias": 25.0,
+    "deployed": 24.4,
+    "old_closing_all_layers": 30.3,
+    "old_closing_conv_only": 24.5
+   },
+   "ties": {
+    "trained_bias": 638,
+    "deployed": 641,
+    "old_closing_all_layers": 630,
+    "old_closing_conv_only": 647
+   },
+   "decisions_differing_from_deployed": {
+    "trained_bias": 312,
+    "deployed": 0,
+    "old_closing_all_layers": 285,
+    "old_closing_conv_only": 206
+   }
   },
   "8": {
-   "plain_trained_bias": 75.0,
-   "plain_delivered_bias": 75.8,
-   "modeled": 76.5,
-   "ties_modeled": 129,
-   "decisions_changed_by_extra_tests": 107
+   "accuracy": {
+    "trained_bias": 75.0,
+    "deployed": 75.8,
+    "old_closing_all_layers": 76.5,
+    "old_closing_conv_only": 74.7
+   },
+   "ties": {
+    "trained_bias": 147,
+    "deployed": 145,
+    "old_closing_all_layers": 129,
+    "old_closing_conv_only": 147
+   },
+   "decisions_differing_from_deployed": {
+    "trained_bias": 107,
+    "deployed": 0,
+    "old_closing_all_layers": 107,
+    "old_closing_conv_only": 86
+   }
   },
   "16": {
-   "plain_trained_bias": 82.5,
-   "plain_delivered_bias": 83.1,
-   "modeled": 83.8,
-   "ties_modeled": 60,
-   "decisions_changed_by_extra_tests": 55
+   "accuracy": {
+    "trained_bias": 82.5,
+    "deployed": 83.1,
+    "old_closing_all_layers": 83.8,
+    "old_closing_conv_only": 83.5
+   },
+   "ties": {
+    "trained_bias": 71,
+    "deployed": 61,
+    "old_closing_all_layers": 60,
+    "old_closing_conv_only": 65
+   },
+   "decisions_differing_from_deployed": {
+    "trained_bias": 67,
+    "deployed": 0,
+    "old_closing_all_layers": 55,
+    "old_closing_conv_only": 39
+   }
   }
  }
 }

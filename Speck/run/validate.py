@@ -2,7 +2,8 @@
 integer reference (ReferenceBackend driven with the same events in the same order).
 
   a      one core, h8_specksim.py's 32x32x16 case (seed 1, theta 20, 700 random events per step, 6 steps); also against
-         h8_specksim's step rule (no control events) and h8_marker's modeled step (two extra tests in the mark window)
+         h8_specksim's step rule (no control events), which it must equal on every neuron, and, for the record,
+         h8_marker's modeled step of the earlier closing (two extra tests in the mark window)
   b      a two-core chain with a 2x2 sum pool between the cores, biases beyond 127 on both cores (uniform frames on
          the convolution, tap split on a classifier kernel), random input events, 20 steps
   sat    the chain driven into the ceiling and the floor during the raised phases (Specksim replays those phases on the
@@ -15,7 +16,8 @@ Run from the repository root:
   Speck/.venv/bin/python Speck/run/validate.py vgg results/validate/vgg8_s42_layers.pt --T 2 8 [--n 10]
       [--schedules step native completion]
   Speck/.venv/bin/python Speck/run/validate.py accuracy results/validate/vgg8_s42_layers.pt --T 2 8 --n 1000
-      (step-level accuracy: plain rule with the trained and with the delivered bias, and the modeled execution)
+      (step-level accuracy and decisions: trained bias, the deployed network, the earlier closing's extra tests)
+  --round-bias  for exports of checkpoints trained before the bias was quantized to the frame count (legacy only)
 Writes results/validate/ladder.json and results/validate/sim_{tag}_{schedule}_T{T}.json.
 """
 from __future__ import annotations
@@ -62,9 +64,9 @@ def _neurons(cores):
     return sum(c.cout * c.out_hw * c.out_hw for c in cores)
 
 
-def run_case(name, layers, inputs, T, x0, schedule="step", k=4):
+def run_case(name, layers, inputs, T, x0, schedule="step", k=4, round_bias=False):
     sb = SpecksimBackend()
-    r = Runner(layers, sb, schedule, shadow=ReferenceBackend(), k=k)
+    r = Runner(layers, sb, schedule, shadow=ReferenceBackend(), k=k, round_bias=round_bias)
     t0 = time.time()
     out = r.run(inputs, T)
     res = dict(case=name, schedule=schedule, T=T, neurons=_neurons(r.cores), steps=T, **_summary(out),
@@ -103,13 +105,13 @@ def rung_a():
         xt = torch.tensor(x0[t])
         s_p, v_plain = h8s.ref_step([w], v_plain, xt, theta)
         s_m, v_mod = reference_step([w], v_mod, xt.clone(), theta)
-        plain += int((s_p[0].numpy() != out["counts"][0][t]).sum())
+        plain += int((s_p[0].numpy() != out["counts"][0][t]).sum() + (v_plain[0].numpy() != out["states"][0][t]).sum())
         modeled += int((s_m[0].numpy() != out["counts"][0][t]).sum() + (v_mod[0].numpy() != out["states"][0][t]).sum())
     rec = json.loads((HERE.parents[1] / "results" / "h8_specksim.json").read_text())
     res["h8_specksim_recorded_spikes"] = [r_["spikes"] for r_ in rec["A_one_core_32x32x16"]]
     res["spikes_per_step"] = [int(c.sum()) for c in out["counts"][0]]
-    res["vs_h8_specksim_step_rule_spike_mismatch"] = plain
-    res["vs_h8_marker_modeled_step_mismatch"] = modeled
+    res["vs_h8_specksim_step_rule_mismatch"] = plain          # spikes and states; the target, 0
+    res["vs_h8_marker_two_extra_tests_mismatch"] = modeled    # the earlier closing's model, for the record
     return res
 
 
@@ -120,11 +122,11 @@ def _chain(seed, big=False):
     if big:
         w0 = g.integers(-20, 21, (8, 2, 3, 3)); w0[:3] = g.integers(60, 128, (3, 2, 3, 3)); w0[3:5] = g.integers(-127, -60, (2, 2, 3, 3))
         w1 = g.integers(-20, 21, (6, 8, 4, 4)); w1[:2, :3] = 127; w1[2:4, :3] = -127
-        b0, b1 = g.integers(-250, 251, 8), g.integers(-500, 501, 6)
+        b0, b1 = 2 * g.integers(-125, 126, 8), g.integers(-500, 501, 6)    # c0: two uniform frames, even biases
         th = (40, 30)
     else:
         w0, w1 = g.integers(-25, 26, (8, 2, 3, 3)), g.integers(-12, 13, (6, 8, 4, 4))
-        b0, b1 = g.integers(-250, 251, 8), g.integers(-500, 501, 6)
+        b0, b1 = 2 * g.integers(-125, 126, 8), g.integers(-500, 501, 6)
         th = (120, 90)
     return [Layer("c0", torch.tensor(w0), th[0], th[0] // 2, 1, 1, 8, 8, 2, torch.tensor(b0)),
             Layer("fc", torch.tensor(w1), th[1], th[1] // 2, 1, 0, 4, 1, 1, torch.tensor(b1))]
@@ -157,7 +159,7 @@ def ladder():
 
 # ---------------------------------------------------------------- rung c: a trained network
 
-def vgg(path, Ts, n, schedules):
+def vgg(path, Ts, n, schedules, round_bias=False):
     from run.export_layers import load_layers
     layers, imgs, labels, k, meta = load_layers(path)
     tag = pathlib.Path(path).stem.replace("_layers", "")
@@ -168,7 +170,8 @@ def vgg(path, Ts, n, schedules):
             t0 = time.time()
             for i in range(n):
                 img = imgs[i]
-                res, out, r = run_case(f"{tag}_img{i}", layers, img, T, image_planes(img, k), schedule, k)
+                res, out, r = run_case(f"{tag}_img{i}", layers, img, T, image_planes(img, k), schedule, k,
+                                       round_bias)
                 dep = deployed_layers(layers, r.cores)
                 cnt_last = [torch.as_tensor(c) for c in out["counts"][-1]]
                 res["label"] = int(labels[i])
@@ -220,11 +223,11 @@ def vgg(path, Ts, n, schedules):
                 agg["predictions_equal_represented"] = sum(x["prediction"] == v["prediction_represented"] for x, v in zip(rows, cv))
             if schedule == "step":
                 for key in ("free_spike_mismatch", "free_state_mismatch", "local_mismatch", "local_mismatch_unsaturated",
-                            "saturated_neuron_steps", "no_extra_tests_mismatch"):
+                            "saturated_neuron_steps", "extra_tests_model_mismatch"):
                     agg["step_level_" + key] = sum(x["step_level"][key] for x in rows)
             doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(path).name, meta=dict(
                 arch=meta["arch"], checkpoint=meta["checkpoint"], test_indices=meta["test_indices"][:n]),
-                schedule=schedule, T=T, k=k, summary=agg,
+                schedule=schedule, T=T, k=k, round_bias_legacy=round_bias, summary=agg,
                 cores=[dict(layer=c.layer.name, cin=c.cin, cout=c.cout, nin=c.nin, nout=c.nout, k=c.k, pad=c.pad,
                             in_hw=c.in_hw, out_hw=c.out_hw, pool_after=c.pool_after, theta=c.theta,
                             lattice_events=len(c.lattice), bias_mode=c.plan.mode, bias_frames=c.plan.frames,
@@ -252,37 +255,41 @@ def _cifar_test(n):
     return x, torch.tensor(d[b"labels"][:n])
 
 
-def accuracy(path, Ts, n):
-    """Step-level accuracy of three readings of the same integer network: the plain rule with the trained bias, the
-    plain rule with the delivered bias, and the modeled execution (delivered bias, chip saturation per step, the two
-    extra tests per step in the mark window, which on a 1x1 map is every neuron)."""
+def accuracy(path, Ts, n, round_bias=False):
+    """Step-level accuracy and decisions of readings of the same integer network on the first n test images: the plain
+    rule with the trained bias; the deployed network (the delivered bias, the chip's saturation per step, one test per
+    neuron and step, which is what the runner computes); and, for the record, the earlier phase closing whose two marks
+    per phase gave the neurons under (0, 0) two extra tests per step, on every layer and on the convolutions only."""
     sys.path.insert(0, str(HERE.parents[2] / "common"))
     from input_quant import quantize_pixels
     from run.export_layers import load_layers
     from run.runner import build_cores, step_reference
     layers, _, _, k, meta = load_layers(path)
-    cores = build_cores(layers)
+    cores = build_cores(layers, round_bias)
     dep = deployed_layers(layers, cores)
     dep_cores = build_cores(dep)
+    conv_only = [c.out_hw > 1 for c in dep_cores]
     xs, ys = _cifar_test(n)
-    res = dict(export=pathlib.Path(path).name, arch=meta["arch"], n=n, T={})
+    res = dict(export=pathlib.Path(path).name, arch=meta["arch"], n=n, round_bias_legacy=round_bias, T={})
+    variants = ("trained_bias", "deployed", "old_closing_all_layers", "old_closing_conv_only")
     for T in Ts:
-        c = dict(plain_trained_bias=0, plain_delivered_bias=0, modeled=0, ties_modeled=0, decisions_changed_by_extra_tests=0)
+        acc = {v: 0 for v in variants}
+        changed = {v: 0 for v in variants}
+        ties = {v: 0 for v in variants}
         for i in range(n):
             img = quantize_pixels(xs[i], k)
             x0 = image_planes(img, k)
-            p_tr = predict(reference(layers, img, T, k)[0][-1])
-            p_dl = predict(reference(dep, img, T, k)[0][-1])
-            s, _ = step_reference(dep_cores, x0, T, True)
-            p_md = predict([torch.as_tensor(a) for a in s[-1]])
+            p = dict(trained_bias=predict(reference(layers, img, T, k)[0][-1]))
+            for v, et in (("deployed", False), ("old_closing_all_layers", True), ("old_closing_conv_only", conv_only)):
+                s_, _ = step_reference(dep_cores, x0, T, et)
+                p[v] = predict([torch.as_tensor(a) for a in s_[-1]])
             y = int(ys[i])
-            c["plain_trained_bias"] += p_tr == y
-            c["plain_delivered_bias"] += p_dl == y
-            c["modeled"] += p_md == y
-            c["ties_modeled"] += p_md == -1
-            c["decisions_changed_by_extra_tests"] += p_md != p_dl
-        res["T"][T] = {key: (100.0 * v / n if key in ("plain_trained_bias", "plain_delivered_bias", "modeled") else v)
-                       for key, v in c.items()}
+            for v in variants:
+                acc[v] += p[v] == y
+                ties[v] += p[v] == -1
+                changed[v] += p[v] != p["deployed"]
+        res["T"][T] = dict(accuracy={v: 100.0 * acc[v] / n for v in variants}, ties=ties,
+                           decisions_differing_from_deployed=changed)
         print(meta["arch"], f"T={T}", res["T"][T])
     tag = pathlib.Path(path).stem.replace("_layers", "")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -296,10 +303,13 @@ if __name__ == "__main__":
     ap.add_argument("--T", type=int, nargs="+", default=[2, 8])
     ap.add_argument("--n", type=int, default=10)
     ap.add_argument("--schedules", nargs="+", default=["step"])
+    ap.add_argument("--round-bias", action="store_true",
+                    help="LEGACY checkpoints only (trained before the bias was quantized to the frame count): round the "
+                         "frame-shared bias to a multiple of its frame count instead of refusing it")
     a = ap.parse_args()
     if a.what == "ladder":
         ladder()
     elif a.what == "accuracy":
-        accuracy(a.export, a.T, a.n)
+        accuracy(a.export, a.T, a.n, a.round_bias)
     else:
-        vgg(a.export, a.T, a.n, a.schedules)
+        vgg(a.export, a.T, a.n, a.schedules, a.round_bias)
