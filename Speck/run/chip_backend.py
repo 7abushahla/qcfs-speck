@@ -64,10 +64,12 @@ class ChipBackend:
     name = "speck2f"
 
     def __init__(self, device=DEVICE, low=FLOOR, timeout=3.0, drain_polls=3, post_barrier_s=0.0, monitor_off=(),
-                 routing="host"):
+                 routing="host", stamp_us=None, stamp_step=1):
         if routing not in ("host", "chip"):
             raise ValueError(routing)
         self.routing = routing                        # host: the host forwards spikes; chip: the chip routes them
+        self.stamp_us = stamp_us                      # diagnostic: stamp a phase's events stamp_us + stamp_step * i after a
+        self.stamp_step = stamp_step                  # stopwatch reset (the sequencer releases them that far apart)
         self.device, self.low, self.timeout, self.drain_polls = device, low, timeout, drain_polls
         self.monitor_off = set(monitor_off)           # diagnostic: cores whose monitor is disabled (no spikes leave)
         self.post_barrier_s = post_barrier_s          # diagnostic: extra collection after each marker
@@ -268,7 +270,11 @@ class ChipBackend:
     def send(self, l, events):
         core = self.order[l]
         self._t0 = time.perf_counter()
-        if events:
+        if events and self.stamp_us:
+            self.sw.reset()                           # the sequencer holds each event until the stopwatch reaches its stamp
+            self.inbuf.write([spike(core, self.in_phys(l, int(ch)), int(x), int(y), self.stamp_us + self.stamp_step * i)
+                              for i, (ch, x, y) in enumerate(events)])
+        elif events:
             self.inbuf.write([spike(core, self.in_phys(l, int(ch)), int(x), int(y)) for ch, x, y in events])
 
     def _collect(self, ev):

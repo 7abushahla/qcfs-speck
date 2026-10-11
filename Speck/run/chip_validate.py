@@ -59,10 +59,12 @@ def main():
     ap.add_argument("--routing", default="host", choices=["host", "chip"], help="who forwards spikes between cores")
     ap.add_argument("--drain-polls", type=int, default=3, help="empty 0.5 ms polls after the marker before the phase closes")
     ap.add_argument("--tag", default="", help="suffix for the output file")
+    ap.add_argument("--pace-us", type=int, default=0, help="release a phase's events this far apart through the sequencer (0: one burst)")
     a = ap.parse_args()
     layers, imgs, labels, k, meta = load_layers(a.export)
     tag = pathlib.Path(a.export).stem.replace("_layers", "")
-    chip = ChipBackend(post_barrier_s=a.post_barrier_ms / 1e3, routing=a.routing, drain_polls=a.drain_polls)
+    chip = ChipBackend(post_barrier_s=a.post_barrier_ms / 1e3, routing=a.routing, drain_polls=a.drain_polls,
+                      stamp_us=20_000 if a.pace_us else None, stamp_step=a.pace_us or 1, timeout=max(3.0, 1e-6 * a.pace_us * 8000 + 1))
     t0 = time.time()
     r = Runner(layers, chip, a.schedule, shadow=ReferenceBackend(), k=k, round_bias=a.round_bias)
     setup_s = time.time() - t0
@@ -108,7 +110,7 @@ def main():
     hm = [h for x in ok for h in x["host_ms"] if h is not None]
     doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name,
                meta=dict(arch=meta["arch"], checkpoint=meta["checkpoint"]), schedule=a.schedule, T=a.T, k=k,
-               round_bias_legacy=a.round_bias, post_barrier_ms=a.post_barrier_ms, drain_polls=a.drain_polls, backend=f"speck2f, {a.routing} routing", chip_cores=chip.order,
+               round_bias_legacy=a.round_bias, post_barrier_ms=a.post_barrier_ms, drain_polls=a.drain_polls, pace_us=a.pace_us, backend=f"speck2f, {a.routing} routing", chip_cores=chip.order,
                registers_ok=chip.registers_ok, holds_measured=chip.holds, layout="[dead, dead, marker, real] / [check, mark, marker-in, data]", setup_s=round(setup_s, 1),
                summary=dict(images=len(rows), barrier_errors=len(rows) - len(ok),
                             spike_mismatch=sum(x["spike_mismatch"] for x in ok),
@@ -124,7 +126,7 @@ def main():
                rows=rows)
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / (f"chip_{tag}_{a.schedule}_T{a.T}" + (f"_pb{a.post_barrier_ms:g}ms" if a.post_barrier_ms else "") + ("_chiprouting" if a.routing == "chip" else "")
-                 + (f"_dp{a.drain_polls}" if a.drain_polls != 3 else "") + (f"_{a.tag}" if a.tag else "") + ".json")
+                 + (f"_dp{a.drain_polls}" if a.drain_polls != 3 else "") + (f"_pace{a.pace_us}us" if a.pace_us else "") + (f"_{a.tag}" if a.tag else "") + ".json")
     path.write_text(json.dumps(doc, indent=1))
     print(json.dumps(doc["summary"]), "->", path)
     chip.close()

@@ -1,0 +1,568 @@
+{
+ "date": "2026-10-12T00:25:38",
+ "export": "vgg9fc_L8_s42_layers.pt",
+ "meta": {
+  "arch": "vgg9fc_speck",
+  "checkpoint": "vgg9fc_speck_if_L8_k4_s42_qat_bnref_relu.pth"
+ },
+ "schedule": "native",
+ "T": 2,
+ "k": 4,
+ "round_bias_legacy": true,
+ "post_barrier_ms": 0.0,
+ "drain_polls": 3,
+ "backend": "speck2f, host routing",
+ "chip_cores": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8
+ ],
+ "registers_ok": {
+  "0": true,
+  "1": true,
+  "2": true,
+  "3": true,
+  "4": true,
+  "5": true,
+  "6": true,
+  "7": true,
+  "8": true
+ },
+ "holds_measured": {
+  "conv1": false,
+  "conv2": false,
+  "conv3": false,
+  "conv4": false,
+  "conv5": false,
+  "conv6": false,
+  "fc1": false,
+  "fc2": false,
+  "fc3": false
+ },
+ "layout": "[dead, dead, marker, real] / [check, mark, marker-in, data]",
+ "setup_s": 20.1,
+ "summary": {
+  "images": 2,
+  "barrier_errors": 0,
+  "spike_mismatch": 3228,
+  "phase_mismatch": 3228,
+  "markers_ok": true,
+  "correct": 0,
+  "host_ms_median": 23.48,
+  "lag_us_max": 29,
+  "routing_slack_us_min": null
+ },
+ "cores": [
+  {
+   "layer": "conv1",
+   "nin": 14,
+   "nout": 19,
+   "k": 3,
+   "pad": 1,
+   "in_hw": 32,
+   "out_hw": 32,
+   "holds": false,
+   "theta": 114
+  },
+  {
+   "layer": "conv2",
+   "nin": 19,
+   "nout": 19,
+   "k": 3,
+   "pad": 1,
+   "in_hw": 32,
+   "out_hw": 32,
+   "holds": false,
+   "theta": 322
+  },
+  {
+   "layer": "conv3",
+   "nin": 19,
+   "nout": 32,
+   "k": 3,
+   "pad": 1,
+   "in_hw": 16,
+   "out_hw": 16,
+   "holds": false,
+   "theta": 292
+  },
+  {
+   "layer": "conv4",
+   "nin": 32,
+   "nout": 32,
+   "k": 3,
+   "pad": 1,
+   "in_hw": 16,
+   "out_hw": 16,
+   "holds": false,
+   "theta": 314
+  },
+  {
+   "layer": "conv5",
+   "nin": 32,
+   "nout": 64,
+   "k": 3,
+   "pad": 1,
+   "in_hw": 8,
+   "out_hw": 8,
+   "holds": false,
+   "theta": 674
+  },
+  {
+   "layer": "conv6",
+   "nin": 64,
+   "nout": 64,
+   "k": 3,
+   "pad": 1,
+   "in_hw": 8,
+   "out_hw": 8,
+   "holds": false,
+   "theta": 322
+  },
+  {
+   "layer": "fc1",
+   "nin": 64,
+   "nout": 35,
+   "k": 4,
+   "pad": 0,
+   "in_hw": 4,
+   "out_hw": 1,
+   "holds": false,
+   "theta": 778
+  },
+  {
+   "layer": "fc2",
+   "nin": 35,
+   "nout": 35,
+   "k": 1,
+   "pad": 0,
+   "in_hw": 1,
+   "out_hw": 1,
+   "holds": false,
+   "theta": 230
+  },
+  {
+   "layer": "fc3",
+   "nin": 35,
+   "nout": 11,
+   "k": 1,
+   "pad": 0,
+   "in_hw": 1,
+   "out_hw": 1,
+   "holds": false,
+   "theta": 356
+  }
+ ],
+ "rows": [
+  {
+   "image": 8,
+   "label": 3,
+   "spike_mismatch": 1605,
+   "phase_mismatch": 1605,
+   "markers_ok": true,
+   "dead_spikes": 0,
+   "prediction": -1,
+   "phases": 18,
+   "seconds": 10.27,
+   "phases_failed": [],
+   "phases_mismatched": [
+    [
+     0,
+     0,
+     "native",
+     956
+    ],
+    [
+     0,
+     1,
+     "native",
+     649
+    ]
+   ],
+   "host_ms": [
+    1605.1,
+    107.15,
+    92.42,
+    67.16,
+    49.11,
+    52.57,
+    17.62,
+    19.43,
+    16.29,
+    81.21,
+    53.95,
+    20.98,
+    22.7,
+    20.05,
+    24.26,
+    21.95,
+    17.46,
+    18.2
+   ],
+   "final_state_mismatch_per_core": [
+    789,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "late_spikes": [],
+   "dead_feature_spikes_chip": 0,
+   "routing_slack_us_min": null,
+   "routing_slack_us_by_core": {},
+   "stamps": [
+    [
+     0,
+     0,
+     "native",
+     21441491,
+     21441520
+    ],
+    [
+     1,
+     0,
+     "native",
+     21977883,
+     21977883
+    ],
+    [
+     2,
+     0,
+     "native",
+     22631906,
+     22631906
+    ],
+    [
+     3,
+     0,
+     "native",
+     23034615,
+     23034615
+    ],
+    [
+     4,
+     0,
+     "native",
+     23297248,
+     23297248
+    ],
+    [
+     5,
+     0,
+     "native",
+     23488044,
+     23488044
+    ],
+    [
+     6,
+     0,
+     "native",
+     23598457,
+     23598457
+    ],
+    [
+     7,
+     0,
+     "native",
+     23629328,
+     23629328
+    ],
+    [
+     8,
+     0,
+     "native",
+     23653283,
+     23653283
+    ],
+    [
+     0,
+     1,
+     "native",
+     23735635,
+     23735659
+    ],
+    [
+     1,
+     1,
+     "native",
+     24214257,
+     24214257
+    ],
+    [
+     2,
+     1,
+     "native",
+     24441646,
+     24441646
+    ],
+    [
+     3,
+     1,
+     "native",
+     24523103,
+     24523103
+    ],
+    [
+     4,
+     1,
+     "native",
+     24579916,
+     24579916
+    ],
+    [
+     5,
+     1,
+     "native",
+     24621542,
+     24621542
+    ],
+    [
+     6,
+     1,
+     "native",
+     24653333,
+     24653333
+    ],
+    [
+     7,
+     1,
+     "native",
+     24677102,
+     24677102
+    ],
+    [
+     8,
+     1,
+     "native",
+     24699155,
+     24699155
+    ]
+   ],
+   "lag_us_max": 29,
+   "phases_spiking_after_marker": 2,
+   "lag_us_by_core": {
+    "0": 29,
+    "1": -2,
+    "2": -1,
+    "3": -1,
+    "4": -19,
+    "5": -2,
+    "6": -1,
+    "7": -1,
+    "8": -4
+   }
+  },
+  {
+   "image": 0,
+   "label": 3,
+   "spike_mismatch": 1623,
+   "phase_mismatch": 1623,
+   "markers_ok": true,
+   "dead_spikes": 0,
+   "prediction": -1,
+   "phases": 18,
+   "seconds": 8.52,
+   "phases_failed": [],
+   "phases_mismatched": [
+    [
+     0,
+     0,
+     "native",
+     763
+    ],
+    [
+     0,
+     1,
+     "native",
+     860
+    ]
+   ],
+   "host_ms": [
+    1540.37,
+    84.86,
+    81.48,
+    58.58,
+    54.0,
+    35.66,
+    22.07,
+    18.39,
+    17.94,
+    66.74,
+    54.13,
+    36.13,
+    18.64,
+    22.05,
+    21.15,
+    18.69,
+    14.83,
+    16.03
+   ],
+   "final_state_mismatch_per_core": [
+    510,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "late_spikes": [],
+   "dead_feature_spikes_chip": 0,
+   "routing_slack_us_min": null,
+   "routing_slack_us_by_core": {},
+   "stamps": [
+    [
+     0,
+     0,
+     "native",
+     34295005,
+     34295005
+    ],
+    [
+     1,
+     0,
+     "native",
+     34803211,
+     34803211
+    ],
+    [
+     2,
+     0,
+     "native",
+     35334241,
+     35334241
+    ],
+    [
+     3,
+     0,
+     "native",
+     35703785,
+     35703785
+    ],
+    [
+     4,
+     0,
+     "native",
+     35925500,
+     35925500
+    ],
+    [
+     5,
+     0,
+     "native",
+     36091864,
+     36091864
+    ],
+    [
+     6,
+     0,
+     "native",
+     36193588,
+     36193588
+    ],
+    [
+     7,
+     0,
+     "native",
+     36226423,
+     36226423
+    ],
+    [
+     8,
+     0,
+     "native",
+     36248673,
+     36248673
+    ],
+    [
+     0,
+     1,
+     "native",
+     36318478,
+     36318500
+    ],
+    [
+     1,
+     1,
+     "native",
+     36719398,
+     36719398
+    ],
+    [
+     2,
+     1,
+     "native",
+     36965724,
+     36965724
+    ],
+    [
+     3,
+     1,
+     "native",
+     37089368,
+     37089368
+    ],
+    [
+     4,
+     1,
+     "native",
+     37153381,
+     37153381
+    ],
+    [
+     5,
+     1,
+     "native",
+     37198258,
+     37198258
+    ],
+    [
+     6,
+     1,
+     "native",
+     37228040,
+     37228040
+    ],
+    [
+     7,
+     1,
+     "native",
+     37248778,
+     37248778
+    ],
+    [
+     8,
+     1,
+     "native",
+     37268900,
+     37268900
+    ]
+   ],
+   "lag_us_max": 22,
+   "phases_spiking_after_marker": 1,
+   "lag_us_by_core": {
+    "0": 22,
+    "1": -2,
+    "2": -1,
+    "3": -1,
+    "4": -2,
+    "5": -1,
+    "6": -1,
+    "7": -1,
+    "8": -16
+   }
+  }
+ ]
+}
