@@ -33,7 +33,7 @@ torch.backends.cuda.matmul.allow_tf32 = False
 
 
 @torch.no_grad()
-def run_pair(layers, x0, T):
+def run_pair(layers, x0, T, ceiling="reset"):
     """Both references in lockstep. Returns per-layer window counts (unbounded, chip), class counts, and the
     saturation counters (ceiling neuron-steps, floor neuron-steps) per layer for the chip reference."""
     dt = torch.float32
@@ -51,10 +51,11 @@ def run_pair(layers, x0, T):
             m = v_u[l] + F.conv2d(xu, w, stride=L.stride, padding=L.pad) + b[None, :, None, None]
             s = (m >= L.theta).to(dt); v_u[l] = m - s * L.theta; cnt_u[l] += s
             xu = F.avg_pool2d(s, L.pool_after) * (L.pool_after ** 2) if L.pool_after > 1 else s
-            # chip: overflow fires once and resets to zero (approximated on the step's total), floor clamps
+            # saturating: overflow fires once and resets to zero (the chip) or subtracts 32767 (Specksim), applied
+            # on the step's total; the floor clamps
             m = v_c[l] + F.conv2d(xc, w, stride=L.stride, padding=L.pad) + b[None, :, None, None]
             o = (m > CEIL).to(dt); ceil_hits[l] += int(o.sum())
-            m = torch.where(o > 0, torch.zeros_like(m), m)
+            m = torch.where(o > 0, torch.zeros_like(m), m) if ceiling == "reset" else m - o * CEIL
             s = (m >= L.theta).to(dt); v = m - s * L.theta
             fl = (v < FLOOR); floor_hits[l] += int(fl.sum())
             v_c[l] = torch.clamp(v, min=FLOOR); s = s + o; cnt_c[l] += s
@@ -77,6 +78,8 @@ def main():
     ap.add_argument("--batch", type=int, default=200)
     ap.add_argument("--data-root", default=None)
     ap.add_argument("--out-dir", default="results/membrane_budget/agreement")
+    ap.add_argument("--ceiling", choices=("reset", "subtract"), default="reset",
+                    help="reset: the chip (fire once, state to zero); subtract: Specksim (fire once, state minus 32767)")
     a = ap.parse_args()
     from input_quant import quantize_pixels
     from sweep_cifar10 import default_cifar10_root
@@ -92,7 +95,7 @@ def main():
         n = min(a.n, len(ds))
         xs = torch.stack([planes_from_image(quantize_pixels(ds[i][0], k), k) for i in range(n)]).to(torch.float32)
         ys = torch.tensor([ds[i][1] for i in range(n)])
-        res = dict(checkpoint=p, n=n, T={}, layers=[L.name for L in layers], theta=[L.theta for L in layers],
+        res = dict(checkpoint=p, n=n, ceiling=a.ceiling, T={}, layers=[L.name for L in layers], theta=[L.theta for L in layers],
                    neurons=[int(torch.tensor(L.shape).prod()) for L in layers])
         t0 = time.time()
         for T in a.T:
@@ -100,7 +103,7 @@ def main():
             hit_u = hit_c = flips = 0
             for s0 in range(0, n, a.batch):
                 xb = xs[s0:s0 + a.batch].to(dev); yb = ys[s0:s0 + a.batch]
-                cu, cc, ch, fh = run_pair(layers, xb, T)
+                cu, cc, ch, fh = run_pair(layers, xb, T, a.ceiling)
                 for l in range(len(layers)):
                     d = (cu[l] - cc[l]).abs()
                     per[l]["ceil"] += ch[l]; per[l]["floor"] += fh[l]
@@ -114,10 +117,10 @@ def main():
             sat = sum(l_["ceil"] + l_["floor"] for l_ in per); tot = sum(row["neuron_steps"])
             diff = sum(l_["neurons_differ"] for l_ in per); totw = sum(row["neuron_windows"])
             worst = max(range(len(layers)), key=lambda l: per[l]["neurons_differ"])
-            print(f"[{tag}] T={T:>2}: acc {row['acc_unbounded']:.2f} vs {row['acc_chip']:.2f}, flips {flips}/{n}; "
+            print(f"[{tag}|{a.ceiling}] T={T:>2}: acc {row['acc_unbounded']:.2f} vs {row['acc_chip']:.2f}, flips {flips}/{n}; "
                   f"saturating neuron-steps {sat} of {tot} ({100 * sat / tot:.4f}%); neuron windows with a different count {diff} of {totw} "
                   f"({100 * diff / totw:.4f}%), worst layer {layers[worst].name} ({per[worst]['neurons_differ']}, max |diff| {per[worst]['max_abs_diff']})   ({time.time() - t0:.0f}s)", flush=True)
-        (out_dir / f"{tag}_agreement.json").write_text(json.dumps(res, indent=1))
+        (out_dir / f"{tag}_agreement{'' if a.ceiling == 'reset' else '_subtract'}.json").write_text(json.dumps(res, indent=1))
 
 
 if __name__ == "__main__":
