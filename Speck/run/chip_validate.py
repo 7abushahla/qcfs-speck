@@ -64,7 +64,7 @@ def main():
     layers, imgs, labels, k, meta = load_layers(a.export)
     tag = pathlib.Path(a.export).stem.replace("_layers", "")
     chip = ChipBackend(post_barrier_s=a.post_barrier_ms / 1e3, routing=a.routing, drain_polls=a.drain_polls,
-                      stamp_us=20_000 if a.pace_us else None, stamp_step=a.pace_us or 1, timeout=max(3.0, 1e-6 * a.pace_us * 8000 + 1))
+                      stamp_us=20_000 if a.pace_us else None, stamp_step=a.pace_us or 1, timeout=3.0 + 2e-5 * a.pace_us * 1000)
     t0 = time.time()
     r = Runner(layers, chip, a.schedule, shadow=ReferenceBackend(), k=k, round_bias=a.round_bias)
     setup_s = time.time() - t0
