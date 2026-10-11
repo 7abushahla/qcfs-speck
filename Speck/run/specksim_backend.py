@@ -9,7 +9,7 @@ Three things the chip does that Specksim does not, emulated here so that the eve
 the chip's:
   the hold   the chip holds a core's last event until the next event to that core arrives; the backend holds the last
              event of every send and processes it at the start of the next send to that core
-  the reset  a state strictly past 32767 at the raised threshold fires once and is set to 0 (ChipRuleLayer's replay);
+  the reset  a state at or past 32767 at the raised threshold fires once and is set to 0 (ChipRuleLayer's replay);
              a raised phase in which only the marker crossed is not replayed (the marker is re-armed before every
              phase, so its state after the crossing does not matter)
   the barrier  each call polls Specksim's output until the marker spike of the phase appears (sinabs's own forward
@@ -79,7 +79,7 @@ class _Core(ChipRuleLayer):
 
     def phase(self, items, threshold):
         raised = threshold >= CEIL
-        self.node.set_spike_threshold(float(CEIL) + 0.5 if raised else float(threshold))
+        self.node.set_spike_threshold(float(CEIL) - 0.5 if raised else float(threshold))
         if not items:
             return []
         before = self.node.get_v_mem() if raised else None
@@ -108,7 +108,7 @@ class _Core(ChipRuleLayer):
                     v[f, y, x] = 0.0                            # the chip: fire once, the state set to 0
                 self.node.set_v_mem(v.tolist())
                 out += real
-            if mk > CEIL:
+            if mk >= CEIL:
                 out.append((self.marker, 0, 0))
                 mk = 0.0
         v = np.array(self.node.get_v_mem(), dtype=float)

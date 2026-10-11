@@ -1,7 +1,7 @@
 """Per-neuron agreement between the saturating integer reference and the unbounded one, on the test set.
 
 Runs both references in lockstep on the same images and reports, per layer and T: the number of neuron-steps at
-the ceiling (a state strictly past 32767 during accumulation, which fires once and resets to zero on the chip) and at
+the ceiling (a state at or past 32767 during accumulation, which fires once and resets to zero on the chip) and at
 the floor (clamped at -32768); the number of neurons whose window count differs between the two references and
 the largest difference; and the number of images whose decision differs. The argument this quantifies: an
 overflowed neuron in the unbounded reference holds at least 32767 and fires from its surplus for the next
@@ -54,7 +54,7 @@ def run_pair(layers, x0, T, ceiling="reset"):
             # saturating: overflow fires once and resets to zero (the chip) or subtracts 32767 (Specksim), applied
             # on the step's total; the floor clamps
             m = v_c[l] + F.conv2d(xc, w, stride=L.stride, padding=L.pad) + b[None, :, None, None]
-            o = (m > CEIL).to(dt); ceil_hits[l] += int(o.sum())
+            o = (m >= CEIL).to(dt); ceil_hits[l] += int(o.sum())
             m = torch.where(o > 0, torch.zeros_like(m), m) if ceiling == "reset" else m - o * CEIL
             s = (m >= L.theta).to(dt); v = m - s * L.theta
             fl = (v < FLOOR); floor_hits[l] += int(fl.sum())

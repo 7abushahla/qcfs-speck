@@ -38,8 +38,8 @@ neuron is tested at theta exactly once per step, on every core and every map siz
 1x1 map is every neuron; step_reference(extra_tests=True) keeps that model for the record.) Backends that do not hold
 (Specksim) emulate the hold, and the integer reference models it, so every backend processes the same sequence.
 
-Saturation (the chip's rule, in every backend): during a raised phase a state strictly past 32767 fires once and is set
-to 0; every event clamps the state at threshold_low. The order of a step's events therefore matters for a neuron that
+Saturation (the chip's rule, in every backend): during a raised phase a state at or past 32767 fires once and is set
+to 0 (h9_equality_probe.py, 11 October: a state of exactly 32767 fires when an event reaches it); every event clamps the state at threshold_low. The order of a step's events therefore matters for a neuron that
 saturates, and ReferenceBackend, which processes exactly the events a backend receives in the same order, is the
 reference the runner is checked against on every neuron and step.
 
@@ -60,8 +60,8 @@ from deploy.encoding import bitplane_events, planes_from_image
 from deploy.frames import frame_positions
 from deploy.reference import sum_pool
 
-CEIL = 32767          # a state strictly past this fires once and is set to 0 during a raised phase
-RAISED = 32767        # the raised threshold; a state equal to it does not fire
+CEIL = 32767          # a state at or past this fires once and is set to 0 during a raised phase
+RAISED = 32767        # the raised threshold (the marker is armed to land on 32768, which fires under either reading)
 FLOOR = -32768        # threshold_low, the floor clamp
 MARK_W = 127          # the marker's tap on the mark channel
 CHECK_TO_MARKER = 1   # the marker's tap on the check channel
@@ -326,7 +326,7 @@ class _CoreState:
         v = self.v[:, oy0:oy1, ox0:ox1]
         v += self.Wf[:, c, ky0:ky0 + oy1 - oy0, kx0:kx0 + ox1 - ox0]
         if self.thr >= RAISED:
-            fire = v > CEIL
+            fire = v >= CEIL
             if fire.any():
                 v[fire] = 0
                 self.sat[:, oy0:oy1, ox0:ox1] |= fire
@@ -335,8 +335,8 @@ class _CoreState:
             self.theta_tests[:, oy0:oy1, ox0:ox1] += 1
             if c == self.c.mark:
                 self.marks_at_theta += 1
-            if (v > CEIL).any():
-                self.theta_over += int((v > CEIL).sum())    # a 16-bit overflow during a check; not expected
+            if (v >= CEIL).any():
+                self.theta_over += int((v >= CEIL).sum())    # a 16-bit overflow during a check; not expected
             fire = v >= self.thr
             v[fire] -= self.thr
         under = v < self.low
@@ -359,7 +359,7 @@ class _CoreState:
         xt = torch.from_numpy(x)[None]
         conv = lambda w: torch.nn.functional.conv2d(xt, torch.from_numpy(w.astype(np.float64)), padding=c.pad)[0].numpy()
         pos, neg = conv(self.Wpos), conv(self.Wneg)
-        if (self.v + pos > CEIL).any() or (self.v + neg < self.low).any():
+        if (self.v + pos >= CEIL).any() or (self.v + neg < self.low).any():
             return False
         self.v += np.rint(pos + neg).astype(np.int64)
         return True
@@ -616,7 +616,7 @@ class Runner:
 # ---------------------------------------------------------------- the step-level reference with the chip's rule
 
 def _ceiling_rule(m):
-    o = m > CEIL
+    o = m >= CEIL
     return np.where(o, 0, m), o
 
 

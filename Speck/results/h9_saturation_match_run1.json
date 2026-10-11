@@ -1,0 +1,236 @@
+{
+ "G_probe": {
+  "chip_rule": [
+   {
+    "events": 300,
+    "spikes_f0": 0,
+    "state_f0": 30000,
+    "state_f1": -2000
+   },
+   {
+    "events": 40,
+    "spikes_f0": 1,
+    "state_f0": 1200,
+    "state_f1": -2000
+   },
+   {
+    "events": 300,
+    "spikes_f0": 0,
+    "state_f0": 31200,
+    "state_f1": -2000
+   }
+  ],
+  "specksim_rule": [
+   {
+    "events": 300,
+    "spikes_f0": 0,
+    "state_f0": 30000,
+    "state_f1": -2000
+   },
+   {
+    "events": 40,
+    "spikes_f0": 1,
+    "state_f0": 1232,
+    "state_f1": -2000
+   },
+   {
+    "events": 300,
+    "spikes_f0": 0,
+    "state_f0": 31232,
+    "state_f1": -2000
+   }
+  ],
+  "matches_chip_measurement": true
+ },
+ "O_orientation_state_is_f_y_x": true,
+ "C_ceiling": {
+  "v0": 32600,
+  "low": -32768,
+  "theta": 20,
+  "weight_range": 12,
+  "events_per_step": 700,
+  "steps": [
+   {
+    "step": 0,
+    "chip_spikes": 16512,
+    "chip_state_max": 32664,
+    "chip_state_min": 32491,
+    "chip_neurons_at_floor": 0,
+    "chip_rule": {
+     "spikes": 16512,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 1
+    },
+    "specksim_rule": {
+     "spikes": 16512,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    }
+   },
+   {
+    "step": 1,
+    "chip_spikes": 16512,
+    "chip_state_max": 32670,
+    "chip_state_min": 32441,
+    "chip_neurons_at_floor": 0,
+    "chip_rule": {
+     "spikes": 16512,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 1
+    },
+    "specksim_rule": {
+     "spikes": 16512,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    }
+   },
+   {
+    "step": 2,
+    "chip_spikes": 16512,
+    "chip_state_max": 32682,
+    "chip_state_min": 32366,
+    "chip_neurons_at_floor": 0,
+    "chip_rule": {
+     "spikes": 16512,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 1
+    },
+    "specksim_rule": {
+     "spikes": 16512,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    }
+   },
+   {
+    "step": 3,
+    "chip_spikes": 16512,
+    "chip_state_max": 32701,
+    "chip_state_min": 32274,
+    "chip_neurons_at_floor": 0,
+    "chip_rule": {
+     "spikes": 16512,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 1
+    },
+    "specksim_rule": {
+     "spikes": 16512,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    }
+   }
+  ],
+  "chip_rule_exact": true,
+  "specksim_rule_exact": true
+ },
+ "F_floor": {
+  "v0": -32500,
+  "low": -32600,
+  "theta": 20,
+  "weight_range": 12,
+  "events_per_step": 700,
+  "steps": [
+   {
+    "step": 0,
+    "chip_spikes": 0,
+    "chip_state_max": -32416,
+    "chip_state_min": -32579,
+    "chip_neurons_at_floor": 0,
+    "chip_rule": {
+     "spikes": 0,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    },
+    "specksim_rule": {
+     "spikes": 0,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    }
+   },
+   {
+    "step": 1,
+    "chip_spikes": 0,
+    "chip_state_max": -32390,
+    "chip_state_min": -32600,
+    "chip_neurons_at_floor": 2,
+    "chip_rule": {
+     "spikes": 0,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    },
+    "specksim_rule": {
+     "spikes": 0,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    }
+   },
+   {
+    "step": 2,
+    "chip_spikes": 0,
+    "chip_state_max": -32358,
+    "chip_state_min": -32600,
+    "chip_neurons_at_floor": 40,
+    "chip_rule": {
+     "spikes": 0,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    },
+    "specksim_rule": {
+     "spikes": 0,
+     "spikes_equal": true,
+     "states_equal": true,
+     "neurons_differ": 0,
+     "replayed_phases": 0
+    }
+   },
+   {
+    "step": 3,
+    "chip_spikes": 0,
+    "chip_state_max": -32319,
+    "chip_state_min": -32600,
+    "chip_neurons_at_floor": 109,
+    "chip_rule": {
+     "spikes": 0,
+     "spikes_equal": true,
+     "states_equal": false,
+     "neurons_differ": 6,
+     "replayed_phases": 0
+    },
+    "specksim_rule": {
+     "spikes": 0,
+     "spikes_equal": true,
+     "states_equal": false,
+     "neurons_differ": 6,
+     "replayed_phases": 0
+    }
+   }
+  ],
+  "chip_rule_exact": false,
+  "specksim_rule_exact": false
+ }
+}

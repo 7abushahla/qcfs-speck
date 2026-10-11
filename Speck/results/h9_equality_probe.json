@@ -1,0 +1,51 @@
+{
+ "v0_32666": {
+  "written": 32666,
+  "add": {
+   "spikes": 0,
+   "state": 32666
+  },
+  "touch": {
+   "spikes": 0,
+   "state": 32766
+  }
+ },
+ "v0_32667": {
+  "written": 32667,
+  "add": {
+   "spikes": 0,
+   "state": 32667
+  },
+  "touch": {
+   "spikes": 1,
+   "state": 0
+  }
+ },
+ "v0_32668": {
+  "written": 32668,
+  "add": {
+   "spikes": 0,
+   "state": 32668
+  },
+  "touch": {
+   "spikes": 1,
+   "state": 0
+  }
+ },
+ "written_32767": {
+  "written": 32767,
+  "touch": {
+   "spikes": 1,
+   "state": 0
+  },
+  "far_only": {
+   "spikes": 0,
+   "state": 0
+  }
+ },
+ "far_event_releases_hold": false,
+ "control_32766_silent": true,
+ "reaching_32767_fires_to_0": true,
+ "control_32768_fires_to_0": true,
+ "touch_at_32767_fires_to_0": true
+}

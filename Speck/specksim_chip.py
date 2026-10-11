@@ -2,10 +2,11 @@
 
 Specksim keeps the membrane in floating point and treats a state that passes the raised threshold like any spike:
 it fires and subtracts the threshold, keeping the remainder, which can fire again at the check. The chip keeps a
-16-bit integer: a state that would pass 32767 fires once and is set to 0, and a state equal to 32767 does not fire
-(measured on the kit, h8_scale part G and the marker arming, 9 October). Specksim's spiking layer exposes the
+16-bit integer: a state that reaches or passes 32767 fires once and is set to 0 (measured on the kit, h8_scale part G
+on 9 October and h9_equality_probe on 11 October; the earlier reading that 32767 itself does not fire was an
+inference from the marker arming, which lands on 32768). Specksim's spiking layer exposes the
 threshold, the floor and the membrane, not the reset, so the chip's rule is emulated by the host:
-  - in a phase at the raised threshold the threshold is set to 32767.5, so integer states fire only when they pass
+  - in a phase at the raised threshold the threshold is set to 32766.5, so integer states fire when they reach
     32767;
   - the phase is run in one call; if any neuron fired, the membrane is restored from before the phase and the phase is
     replayed one event at a time, setting each neuron that fires to 0 right after the event that crossed;
@@ -29,7 +30,7 @@ class ChipRuleLayer:
         w = torch.as_tensor(weight, dtype=torch.float32)            # torch layout [nout][nin][kh][kw]
         conv = nn.Conv2d(w.shape[1], w.shape[0], w.shape[2], padding=padding, bias=False)
         conv.weight.data = w
-        self.sim = from_sequential(nn.Sequential(conv, IAFSqueeze(batch_size=1, spike_threshold=float(CEIL) + 0.5,
+        self.sim = from_sequential(nn.Sequential(conv, IAFSqueeze(batch_size=1, spike_threshold=float(CEIL) - 0.5,
                                                                  min_v_mem=float(low))), input_shape=tuple(in_shape))
         self.node = self.sim.get_nth_spiking_layer(0).get_layer()
         self.chip_rule = chip_rule
@@ -50,7 +51,7 @@ class ChipRuleLayer:
     def phase(self, items, threshold):
         """Run one phase's events (list of (channel, x, y)) at a threshold; returns the output spikes as (f, x, y)."""
         raised = threshold >= CEIL
-        self.node.set_spike_threshold(float(CEIL) + 0.5 if raised else float(threshold))
+        self.node.set_spike_threshold(float(CEIL) - 0.5 if raised else float(threshold))
         if not items:
             return []
         before = self.node.get_v_mem() if (raised and self.chip_rule) else None
