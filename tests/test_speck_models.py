@@ -65,7 +65,8 @@ def _net(arch, mode="if", L=15, k=4):
 
 
 def test_shapes_specs_and_constraints():
-    for arch, nconv, hidden in (("vgg8_speck", 8, True), ("vgg16_speck", 14, False)):
+    for arch, nconv, hidden in (("vgg8_speck", 8, True), ("vgg16_speck", 14, False), ("vgg8t_speck", 8, True),
+                                ("vgg9fc_speck", 9, True), ("vgg9cv_speck", 9, True)):
         for mode in ("if", "matched"):
             net = _net(arch, mode)
             assert net(torch.rand(2, 3, 32, 32)).shape == (2, 10)
@@ -145,3 +146,19 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print(f"PASS {name}")
+
+
+def test_arch_name_is_recorded_and_widths_fit_the_control_features():
+    expect = {"vgg8t_speck": [16, 16, 29, 29, 61, 61, 32, 10], "vgg9fc_speck": [16, 16, 29, 29, 61, 61, 32, 32, 10],
+              "vgg9cv_speck": [16, 16, 29, 29, 29, 61, 61, 32, 10]}
+    for arch, widths in expect.items():
+        net = _net(arch)
+        assert net.arch_name == arch
+        assert [s["cout"] for s in net.layer_specs()] == widths
+        e = 3   # control features per core; kernel memory nin x pow2(nout) x pow2(k^2) within the core sizes
+        mem = []
+        for i, s in enumerate(net.layer_specs()):
+            nin = s["cin"] * (4 if i == 0 else 1) + (e - 1 if i == 0 else e)
+            nout = s["cout"] + (1 if i == len(net.layer_specs()) - 1 else e)
+            mem.append(nin * (1 << (nout - 1).bit_length()) * (1 << (s["k"] ** 2 - 1).bit_length()))
+        assert max(mem) <= 64 * 1024 and sorted(mem)[-3] <= 32 * 1024

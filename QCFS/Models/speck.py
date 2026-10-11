@@ -439,15 +439,53 @@ class SpeckVGG(nn.Module):
 VGG8_CFG = [16, 16, "P", 32, 32, "P", 64, 64, "P"]
 VGG8_HIDDEN = [32]
 VGG16_CFG = [64, 64, "P", 128, 128, "P", 256, 256, 256, "P", 512, 512, 512, "P", 512, 512, 512, "P"]
+# Widths that fit Speck's cores with the three control features of threshold scheduling per core (the marker, the
+# check that carries the bias, the mark that carries the settle frame): the chip charges a core nin x pow2(nout) x
+# pow2(k^2) bytes of kernel memory, and VGG8_CFG fills conv5 (32 KiB core) and conv6 (64 KiB core) exactly, so the
+# 32- and 64-wide layers drop to 29 and 61 (placement checked with sinabs make_config, Speck/check_placement.py).
+VGG8T_CFG = [16, 16, "P", 29, 29, "P", 61, 61, "P"]
+# VGG-9 in Dong et al. 2017's form, (2x64C3)-MP2-(2x128C3)-MP2-(2x256C3)-MP2-(2x512FC)-10FC: a second hidden FC
+VGG9FC_CFG, VGG9FC_HIDDEN = VGG8T_CFG, [32, 32]
+# VGG-9 in Wang and Zhang 2023's (MT-SNN) form, stages of 2, 2 and 3 convolutions: a third convolution in the last
+# stage, which fits only narrow (29), so the stage is 29, 61, 61
+VGG9CV_CFG = [16, 16, "P", 29, 29, "P", 29, 61, 61, "P"]
 
 
 def vgg8_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.0, norm=False):
     """VGG-8: six 3x3 convolutions in three pooled pairs (16, 32, 64 channels), FC 1 as a 4x4 kernel to 32, FC 2 to
     the classes. Widths trimmed to Speck's per-core memory; topology of the VGG family."""
-    return SpeckVGG(VGG8_CFG, VGG8_HIDDEN, num_classes, L, k, theta_ints, dropout, make_act, thresh, norm)
+    return _named(SpeckVGG(VGG8_CFG, VGG8_HIDDEN, num_classes, L, k, theta_ints, dropout, make_act, thresh, norm),
+                  "vgg8_speck")
+
+
+def _named(net, name):
+    """Record the architecture name on the model, so a converter or reference never infers it from the depth."""
+    net.arch_name = name
+    return net
+
+
+def vgg8t_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.0, norm=False):
+    """VGG-8 at widths that leave room for the control features on every core: 16, 16, 29, 29, 61, 61, FC 32."""
+    return _named(SpeckVGG(VGG8T_CFG, VGG8_HIDDEN, num_classes, L, k, theta_ints, dropout, make_act, thresh, norm),
+                  "vgg8t_speck")
+
+
+def vgg9fc_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.0, norm=False):
+    """VGG-9 after Dong et al. 2017 (six convolutions, two hidden FC, output) at the control-fitted widths; nine
+    weight layers on all nine cores."""
+    return _named(SpeckVGG(VGG9FC_CFG, VGG9FC_HIDDEN, num_classes, L, k, theta_ints, dropout, make_act, thresh, norm),
+                  "vgg9fc_speck")
+
+
+def vgg9cv_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.0, norm=False):
+    """VGG-9 after Wang and Zhang 2023, MT-SNN (seven convolutions in stages of 2, 2, 3, one hidden FC, output) at the
+    control-fitted widths; nine weight layers on all nine cores."""
+    return _named(SpeckVGG(VGG9CV_CFG, VGG8_HIDDEN, num_classes, L, k, theta_ints, dropout, make_act, thresh, norm),
+                  "vgg9cv_speck")
 
 
 def vgg16_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.1, norm=False):
     """VGG-16 for Specksim: the thirteen 3x3 convolutions at torchvision widths with average pooling, and one
     classifier layer on the 1x1 map, no batch norm, no biases."""
-    return SpeckVGG(VGG16_CFG, [], num_classes, L, k, theta_ints, dropout, make_act, thresh, norm)
+    return _named(SpeckVGG(VGG16_CFG, [], num_classes, L, k, theta_ints, dropout, make_act, thresh, norm),
+                  "vgg16_speck")

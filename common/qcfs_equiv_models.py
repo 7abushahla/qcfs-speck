@@ -34,14 +34,16 @@ from typing import Literal
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-ArchName = Literal["resnet18", "resnet20", "resnet34", "vgg16", "compact", "vgg8_speck", "vgg16_speck"]
+ArchName = Literal["resnet18", "resnet20", "resnet34", "vgg16", "compact", "vgg8_speck", "vgg16_speck",
+                   "vgg8t_speck", "vgg9fc_speck", "vgg9cv_speck"]
 ModeName = Literal["if", "matched"]
 
 # Sweep choices remain the four comparable IF/Matched backbones. The compact
 # IF-only deployment fixture is intentionally excluded from training sweeps.
-SUPPORTED_ARCHS: tuple[ArchName, ...] = ("resnet18", "resnet20", "resnet34", "vgg16", "vgg8_speck", "vgg16_speck")
+SUPPORTED_ARCHS: tuple[ArchName, ...] = ("resnet18", "resnet20", "resnet34", "vgg16", "vgg8_speck", "vgg16_speck",
+                                         "vgg8t_speck", "vgg9fc_speck", "vgg9cv_speck")
 # Chip-shaped networks (no batch norm, no biases, threshold-tied per-tensor weight quantizer, k-bit pixels).
-SPECK_ARCHS: tuple[ArchName, ...] = ("vgg8_speck", "vgg16_speck")
+SPECK_ARCHS: tuple[ArchName, ...] = ("vgg8_speck", "vgg16_speck", "vgg8t_speck", "vgg9fc_speck", "vgg9cv_speck")
 
 
 def L_to_bits(L: int) -> int:
@@ -110,7 +112,7 @@ def build_qcfs_equiv_model(
                 return QCFSActQ(nbits=L_to_bits(L_), init_thresh=th, use_round=use_round)
         else:
             raise ValueError(f"Unsupported mode={mode!r}")
-        builder = speck.vgg8_speck if arch == "vgg8_speck" else speck.vgg16_speck
+        builder = getattr(speck, arch)
         extra = dict(norm=norm) if dropout is None else dict(dropout=dropout, norm=norm)
         return builder(num_classes=num_classes, L=L, k=k, theta_ints=theta_ints, make_act=make_act,
                        thresh=thresh, **extra)

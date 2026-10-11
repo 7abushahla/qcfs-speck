@@ -86,8 +86,8 @@ def float_snn_counts(model, img, T, k=4):
     from qcfs_snn_pipeline import canonical_snn_from_if_model
     from sj_compat import ScaledNeuronSJ, reset_net
     from input_quant import INPUT_SCALE
-    snn = canonical_snn_from_if_model(model, torch.device("cpu"), arch="vgg8_speck" if len(model.layer_specs()) == 8
-                                      else "vgg16_speck")
+    arch = getattr(model, "arch_name", None) or ("vgg8_speck" if len(model.layer_specs()) == 8 else "vgg16_speck")
+    snn = canonical_snn_from_if_model(model, torch.device("cpu"), arch=arch)
     neurons = [m for m in snn.modules() if isinstance(m, ScaledNeuronSJ)]
     rec = [[] for _ in neurons]
     hooks = [n.register_forward_hook(lambda m, i, o, j=j: rec[j].append((o > 0).long()[0])) for j, n in enumerate(neurons)]
