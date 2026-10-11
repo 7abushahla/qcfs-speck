@@ -49,7 +49,7 @@ def main():
     r = Runner(layers, chip, a.schedule, shadow=ReferenceBackend(), k=k, round_bias=a.round_bias)
     setup_s = time.time() - t0
     rows = []
-    for i in (a.images if a.images else range(a.n)):
+    for i in (a.images if a.images else range(min(a.n, len(imgs)))):     # the export holds a fixed image set
         t1 = time.time()
         out = r.run(imgs[i], a.T, compare_states=False)
         row = dict(image=i, label=int(labels[i]), spike_mismatch=int(out["spike_mismatch"]),

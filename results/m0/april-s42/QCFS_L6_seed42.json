@@ -1,0 +1,28 @@
+{
+  "method": "QCFS",
+  "arch": "resnet18",
+  "L": 6,
+  "seed": 42,
+  "epochs": 300,
+  "det": true,
+  "ann_acc": 96.47,
+  "snn_acc": {
+    "1": 81.14,
+    "2": 87.41,
+    "3": 90.3,
+    "4": 92.16,
+    "5": 93.39,
+    "8": 95.04,
+    "15": 96.0,
+    "16": 96.05,
+    "32": 96.43,
+    "6": 94.16
+  },
+  "train_time_s": 13933.2,
+  "posthoc_snn_eval": {
+    "6": {
+      "acc": 94.16,
+      "source": "posthoc eval from saved checkpoint using original eval_snn_sj path"
+    }
+  }
+}
