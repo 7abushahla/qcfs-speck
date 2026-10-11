@@ -479,6 +479,7 @@ class Runner:
             raise ValueError(schedule)
         self.layers, self.schedule, self.k = layers, schedule, k
         self.abort_on_barrier = abort_on_barrier
+        self.readback = True                  # read every core's states each step when there is no shadow (diagnostic)
         self.cores = build_cores(layers, round_bias)
         self.backend, self.shadow = backend, shadow
         backend.load(self.cores)
@@ -603,7 +604,7 @@ class Runner:
         c = self.cores[l]
         cnt = counts_of(spikes, c.nout, c.out_hw)[:c.cout]
         out["counts"][l][t] = cnt
-        if compare_states or self.shadow is None:
+        if compare_states or (self.shadow is None and self.readback):
             st = self.backend.read_states(l)[:c.cout]
             out["states"][l][t] = st
         if self.shadow is not None:
