@@ -119,11 +119,12 @@ def test_extended_kernels():
     for c in cores:
         assert c.W[c.marker, c.mark, c.pad, c.pad] == MARK_W
         assert c.W[c.marker, c.check, c.pad, c.pad] == CHECK_TO_MARKER
-        assert np.count_nonzero(c.W[c.marker]) == 2                # the marker listens to the mark and check channels
+        assert np.count_nonzero(c.W[c.marker]) == (2 if c.marker_in is None else 3)   # mark, check (and marker-in)
         assert not c.W[:c.cout, c.mark].any()                      # the mark channel is zero to real features
         assert not c.W[c.cout + 1:].any()                          # dead features have zero kernels
         if c.marker_in is not None:
-            assert not c.W[:, c.marker_in].any()
+            assert not c.W[:c.cout, c.marker_in].any() and not c.W[c.cout + 1:, c.marker_in].any()   # only the marker
+            assert c.W[c.marker, c.marker_in, c.pad, c.pad] == 1 and np.count_nonzero(c.W[c.marker, c.marker_in]) == 1
         assert int(np.abs(c.W).max()) <= 127
 
 

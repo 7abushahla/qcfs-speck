@@ -72,6 +72,7 @@ RAISED = 32767        # the raised threshold (the marker is armed to land on 327
 FLOOR = -32768        # threshold_low, the floor clamp
 MARK_W = 127          # the marker's tap on the mark channel
 CHECK_TO_MARKER = 1   # the marker's tap on the check channel
+ROUTE_TO_MARKER = 1   # the marker's tap on the marker-in channel (the previous core's marker, the routing barrier)
 W_MAX = 127           # int8 kernel range used for the bias entries
 
 
@@ -309,6 +310,10 @@ def build_cores(layers, round_bias=False):
         # the check event at (0, 0) closes the frame phase, so it also reaches the marker; one unit is enough for the
         # crossing and keeps the arming value inside int16 when a completion data phase carries T n bias frames
         W[cout, check, L.pad, L.pad] = CHECK_TO_MARKER
+        # the previous core's marker spike, routed to (0, 0) of the marker-in channel, also reaches the marker: under the
+        # chip's own routing it is the last spike the previous core sends, so the marker can wait for it (routing barrier)
+        if marker_in is not None:
+            W[cout, marker_in, L.pad, L.pad] = ROUTE_TO_MARKER
         if int(np.abs(W).max()) > 127:
             raise ValueError(f"{L.name}: extended kernel exceeds int8")
         cores.append(Core(l, L, W, cin, cout, nin, nout, marker_in, check, mark, cout,
@@ -471,6 +476,9 @@ class Runner:
         self.cores = build_cores(layers, round_bias)
         self.backend, self.shadow = backend, shadow
         backend.load(self.cores)
+        if getattr(backend, "routes_on_chip", False) and any(c.holds for c in self.cores[1:]):
+            # a spike routed by the chip would release a held event before the runner arms the marker
+            raise ValueError("chip routing needs cores that do not hold their last event (Core.hold)")
         if shadow is not None:
             shadow.load(self.cores)
 
@@ -483,7 +491,26 @@ class Runner:
             b.set_threshold(l, value)
         self.thr[l] = value
 
-    def _phase(self, l, events, threshold):
+    def _own_data_events(self, l, T=None):
+        """Core l's data-phase events sent by the host, without the layer's input (step schedule, or completion with
+        the window's bias when T is given)."""
+        c = self.cores[l]
+        bias = c.plan.raised if T is None else (c.plan.raised + c.plan.check) * T
+        order = c.frame_order(c.plan.check) if T is None else c.frame_order(c.settle())
+        return bias + c.settle() + [c.mark_event()] + ([order[0]] if c.holds else [])
+
+    def _prearm_next(self, l, n_markers, T=None):
+        """Under the chip's routing: arm core l + 1's marker before core l starts, while l + 1 is idle, to cross only
+        after core l's n_markers routed marker spikes and l + 1's own data-phase events; the data-phase barrier of
+        l + 1 then confirms that core l's last routed spike has arrived (the chip delivering a core's spikes in order)."""
+        n = l + 1
+        own = sum(self.cores[n].marker_contrib(e) for e in self._own_data_events(n, T))
+        value = RAISED - own - n_markers * ROUTE_TO_MARKER
+        for b in self._all():
+            b.arm_marker(n, value)
+        self.prearmed[n] = True
+
+    def _phase(self, l, events, threshold, shadow_pre=()):
         """Send one phase. A core that holds processes the previously held event, then every event but the last; one that
         does not processes exactly the phase's events. The marker is armed to cross on the last event processed (the
         phase's barrier)."""
@@ -495,12 +522,17 @@ class Runner:
         contrib = [c.marker_contrib(e) for e in seq]
         if not contrib or contrib[-1] <= 0:
             raise ValueError(f"core {l}: the last event processed in the phase does not reach the marker")
-        value = (threshold + 1 if threshold >= RAISED else threshold) - sum(contrib)
+        # the marker crosses at exactly the threshold (a state at or past it fires, also at the raised threshold), so no
+        # state before the last contribution reaches it
+        value = threshold - sum(contrib)
+        prearmed = self.prearmed[l]
+        self.prearmed[l] = False
         t0 = time.perf_counter()
         res = []
         for b in self._all():
-            b.arm_marker(l, value)
-            b.send(l, events)
+            if not prearmed:
+                b.arm_marker(l, value)
+            b.send(l, (list(shadow_pre) + list(events)) if (shadow_pre and b is self.shadow) else events)
             res.append(b.wait_marker(l))
         self.held[l] = events[-1] if c.holds else None
         r = res[0]
@@ -529,6 +561,7 @@ class Runner:
         for b in self._all():
             b.reset()
         self.held = [None] * nL
+        self.prearmed = [False] * nL
         self.thr = [RAISED] * nL
         self._sh_spikes = [[] for _ in range(nL)]
         if self.schedule == "native":
@@ -578,7 +611,14 @@ class Runner:
     def _step_core(self, l, t, routed, out, compare_states):
         """One core, one step; returns the next core's data events (host routing) or [] (chip routing)."""
         c = self.cores[l]
-        data = list(routed) if not (self.backend.routes_on_chip and l > 0) else []
+        chip_routed = self.backend.routes_on_chip and l > 0
+        data = [] if chip_routed else list(routed)
+        pre = list(routed) if chip_routed else []      # the chip routed these itself; the host-routed shadow gets them
+        if self.backend.routes_on_chip:
+            if self.schedule == "native":
+                raise ValueError("native execution is run with host routing")
+            if not c.last:
+                self._prearm_next(l, 2)                # core l's data and frame markers reach core l + 1
         n_in = len(data)
         if self.schedule == "native":
             # native streaming at theta: the phase closes on the check at (0, 0); a core that holds also gets one mark,
@@ -586,7 +626,7 @@ class Runner:
             # the neurons under (0, 0) per step; native is compared with its own order-aware reference)
             tail = [c.mark_event()] if c.holds else []
             ev = data + c.plan.raised + c.frame_order(c.plan.check) + tail
-            sp, rec = self._phase(l, ev, c.theta)
+            sp, rec = self._phase(l, ev, c.theta, pre)
             rec.update(input_events=n_in, bias_events=len(c.plan.raised) + len(c.plan.check), settle_events=0,
                        check_events=0, mark_events=len(tail))
             self._record_phase(out, l, t, "native", rec)
@@ -600,7 +640,7 @@ class Runner:
             order = c.frame_order(c.plan.check)
             h = c.holds
             ev = data + c.plan.raised + c.settle() + [c.mark_event()] + ([order[0]] if h else [])
-            sp1, rec1 = self._phase(l, ev, RAISED)
+            sp1, rec1 = self._phase(l, ev, RAISED, pre)
             rec1.update(input_events=n_in, bias_events=len(c.plan.raised), settle_events=len(c.lattice),
                         check_events=int(h), mark_events=1)
             self._record_phase(out, l, t, "data", rec1)
@@ -626,12 +666,16 @@ class Runner:
         would arrive after the tests it should have prevented)."""
         routed = [e for t in range(T) for e in self._input_events(inputs, t)]
         for l, c in enumerate(self.cores):
-            data = routed if not (self.backend.routes_on_chip and l > 0) else []
+            chip_routed = self.backend.routes_on_chip and l > 0
+            data = [] if chip_routed else routed
+            pre = list(routed) if chip_routed else []
+            if self.backend.routes_on_chip and not c.last:
+                self._prearm_next(l, 1 + T, T)          # core l's data marker and its T check markers
             bias = (c.plan.raised + c.plan.check) * T
             order = c.frame_order(c.settle())            # the zero-weight check frame, on the mark channel
             h = c.holds
             ev = list(data) + bias + c.settle() + [c.mark_event()] + ([order[0]] if h else [])
-            sp, rec = self._phase(l, ev, RAISED)
+            sp, rec = self._phase(l, ev, RAISED, pre)
             rec.update(input_events=len(data), bias_events=len(bias), settle_events=len(c.lattice),
                        check_events=int(h), mark_events=1)
             self._record_phase(out, l, 0, "data", rec)

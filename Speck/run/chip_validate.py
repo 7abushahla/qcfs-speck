@@ -40,11 +40,11 @@ def main():
     ap.add_argument("--round-bias", action="store_true", help="LEGACY exports only (see validate.py)")
     ap.add_argument("--post-barrier-ms", type=float, default=0.0, help="host pause after each marker (diagnostic)")
     ap.add_argument("--images", type=int, nargs="*", help="run these image indices instead of the first n")
-    ap.add_argument("--spacers", type=int, default=3, help="spacer events to an idle core between consecutive events")
+    ap.add_argument("--routing", default="host", choices=["host", "chip"], help="who forwards spikes between cores")
     a = ap.parse_args()
     layers, imgs, labels, k, meta = load_layers(a.export)
     tag = pathlib.Path(a.export).stem.replace("_layers", "")
-    chip = ChipBackend(post_barrier_s=a.post_barrier_ms / 1e3, spacers=a.spacers)
+    chip = ChipBackend(post_barrier_s=a.post_barrier_ms / 1e3, routing=a.routing)
     t0 = time.time()
     r = Runner(layers, chip, a.schedule, shadow=ReferenceBackend(), k=k, round_bias=a.round_bias)
     setup_s = time.time() - t0
@@ -67,13 +67,19 @@ def main():
                 st_chip, st_ref = chip.read_states(l)[:c.cout], r.shadow.read_states(l)[:c.cout]
                 diff.append(int((st_chip != st_ref).sum()))
             row["final_state_mismatch_per_core"] = diff
+        row["late_spikes"] = list(chip.late); chip.late.clear()
+        row["dead_feature_spikes_chip"] = chip.dead_spikes
+        lg = [(c_, v) for c_, v in chip.lags if v is not None]; chip.lags.clear()
+        row["lag_us_max"] = max((v for _, v in lg), default=None)
+        row["phases_spiking_after_marker"] = sum(1 for _, v in lg if v > 0)
+        row["lag_us_by_core"] = {str(c_): max(v for cc, v in lg if cc == c_) for c_ in sorted(set(c_ for c_, _ in lg))}
         rows.append(row)
         print({k_: v for k_, v in row.items() if k_ != "host_ms"}, flush=True)
     hm = [h for x in rows for h in x["host_ms"] if h is not None]
     doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name,
                meta=dict(arch=meta["arch"], checkpoint=meta["checkpoint"]), schedule=a.schedule, T=a.T, k=k,
-               round_bias_legacy=a.round_bias, post_barrier_ms=a.post_barrier_ms, spacers=a.spacers, backend="speck2f, host routing (stage 1)", chip_cores=chip.order,
-               registers_ok=chip.registers_ok, holds_measured=chip.holds, lead_dead_feature=chip.lead, setup_s=round(setup_s, 1),
+               round_bias_legacy=a.round_bias, post_barrier_ms=a.post_barrier_ms, backend=f"speck2f, {a.routing} routing", chip_cores=chip.order,
+               registers_ok=chip.registers_ok, holds_measured=chip.holds, layout="[dead, dead, marker, real] / [check, mark, marker-in, data]", setup_s=round(setup_s, 1),
                summary=dict(images=len(rows), spike_mismatch=sum(x["spike_mismatch"] for x in rows),
                             phase_mismatch=sum(x["phase_mismatch"] for x in rows),
                             markers_ok=all(x["markers_ok"] for x in rows),
@@ -83,7 +89,7 @@ def main():
                            out_hw=c.out_hw, holds=c.holds, theta=c.theta) for c in r.cores],
                rows=rows)
     OUT.mkdir(parents=True, exist_ok=True)
-    path = OUT / (f"chip_{tag}_{a.schedule}_T{a.T}" + (f"_pb{a.post_barrier_ms:g}ms" if a.post_barrier_ms else "") + (f"_sp{a.spacers}" if a.spacers != 3 else "") + ".json")
+    path = OUT / (f"chip_{tag}_{a.schedule}_T{a.T}" + (f"_pb{a.post_barrier_ms:g}ms" if a.post_barrier_ms else "") + ("_chiprouting" if a.routing == "chip" else "") + ".json")
     path.write_text(json.dumps(doc, indent=1))
     print(json.dumps(doc["summary"]), "->", path)
     chip.close()
