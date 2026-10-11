@@ -111,10 +111,30 @@ class TiedQATConv2d(nn.Conv2d):
         s = self.scale()
         return torch.round(self.weight.detach() / s).clamp(-self.max_int, self.max_int).long()
 
+    def bias_uniform(self) -> bool:
+        """True when the chip delivers this layer's bias through one shared kernel entry per feature: a padded 3x3
+        convolution (every neuron receives the check through whichever tap faces it, so all taps carry b_f) or a 1x1
+        kernel. A classifier whose kernel covers its whole input map (padding 0, kernel > 1) splits the bias over
+        distinct taps, one per frame, so any integer bias is exact there."""
+        k = self.kernel_size[0] if isinstance(self.kernel_size, tuple) else int(self.kernel_size)
+        pad = self.padding[0] if isinstance(self.padding, tuple) else int(self.padding)
+        return k == 1 or pad > 0
+
+    def bias_frames(self) -> int:
+        """Frames per step that deliver this layer's bias, ceil(max |round(b / rho)| / 127), at least 1."""
+        m = int(torch.round(self.bias_f.detach() / self.rho()).abs().max()) if self.bias_f.numel() else 0
+        return max(1, -(-m // 127))
+
+    def _bias_step(self) -> float:
+        """The bias quantization step in real units: rho, or n * rho when n frames must each add the same entry."""
+        return self.rho() * (self.bias_frames() if self.bias_uniform() else 1)
+
     def integer_bias(self) -> torch.Tensor:
-        """The per-feature bias in integer membrane units, b_int = round(b / rho); not clipped, the bias frame count
-        (ceil(max |b_int| / 127)) is reported by the calibration instead."""
-        return torch.round(self.bias_f.detach() / self.rho()).long()
+        """The per-feature bias in integer membrane units, unclipped. Where the bias is delivered through one shared
+        kernel entry (bias_uniform), n frames each add the same entry, so the bias is a multiple of n = bias_frames();
+        the forward pass quantizes it the same way, so training and deployment agree exactly."""
+        step = self._bias_step()
+        return (torch.round(self.bias_f.detach() / step) * round(step / self.rho())).long()
 
     def forward(self, x):
         if not self.quantize:
@@ -123,8 +143,8 @@ class TiedQATConv2d(nn.Conv2d):
             self.theta_int = self.theta_from_weights(self.adapt_q, getattr(self, "theta_cap", None))
         s = self.scale()
         w_q = round_pass((self.weight / s).clamp(-self.max_int, self.max_int)) * s
-        r = self.rho()
-        b_q = round_pass(self.bias_f / r) * r
+        step = self._bias_step()                     # rho, or n * rho for a frame-shared bias (integer_bias)
+        b_q = round_pass(self.bias_f / step) * step
         return self._conv_forward(x, w_q, b_q)
 
     def extra_repr(self):

@@ -162,3 +162,23 @@ def test_arch_name_is_recorded_and_widths_fit_the_control_features():
             nout = s["cout"] + (1 if i == len(net.layer_specs()) - 1 else e)
             mem.append(nin * (1 << (nout - 1).bit_length()) * (1 << (s["k"] ** 2 - 1).bit_length()))
         assert max(mem) <= 64 * 1024 and sorted(mem)[-3] <= 32 * 1024
+
+
+def test_bias_is_deliverable_by_frames():
+    """A frame-shared bias (padded 3x3 or 1x1 kernel) is a multiple of its frame count; a full-map classifier is exact."""
+    from Models.speck import TiedQATConv2d
+    for ksize, pad, shared in ((3, 1, True), (1, 0, True), (4, 0, False)):
+        conv = TiedQATConv2d(2, 4, ksize, padding=pad, bias=False, theta_int=10)
+        conv.thresh_out, conv.unit_in = 10.0, 1.0                 # rho = 1, so bias_f is already in integer units
+        conv.bias_f.data = torch.tensor([300.0, -5.0, 127.0, 128.0])
+        b = conv.integer_bias().tolist()
+        assert conv.bias_uniform() is shared
+        if shared:
+            assert conv.bias_frames() == 3 and b == [300, -6, 126, 129]
+            assert all(v % 3 == 0 for v in b)
+        else:
+            assert b == [300, -5, 127, 128]
+        conv.quantize = True
+        x = torch.zeros(1, 2, ksize + 2 * (1 - pad), ksize + 2 * (1 - pad))
+        y = conv(x)                                               # zero input: the output is the quantized bias
+        assert torch.allclose(y[0, :, 0, 0], torch.tensor([float(v) for v in b]))
