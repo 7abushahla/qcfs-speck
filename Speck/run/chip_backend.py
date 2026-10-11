@@ -63,8 +63,9 @@ class ChipBackend:
     routes_on_chip = False          # stage 1: the host forwards each core's spikes
     name = "speck2f"
 
-    def __init__(self, device=DEVICE, low=FLOOR, timeout=3.0, drain_polls=3, post_barrier_s=0.0):
+    def __init__(self, device=DEVICE, low=FLOOR, timeout=3.0, drain_polls=3, post_barrier_s=0.0, spacers=3):
         self.device, self.low, self.timeout, self.drain_polls = device, low, timeout, drain_polls
+        self.spacers = spacers                        # spacer events to an idle core between consecutive events (see send)
         self.post_barrier_s = post_barrier_s          # host pause after the marker, before the next write (a diagnostic)
         self.net = None
 
@@ -204,11 +205,30 @@ class ChipBackend:
         self.inbuf.write([e])
         time.sleep(0.002)
 
+    def _spacer(self, l):
+        """A spacer event: to a core other than l (core 1, or core 2 while core 1 runs), on that core's marker-in
+        channel at the far corner of its input map; that channel's kernel is zero to every output feature (the marker
+        feature included, at every position), so it changes no state anywhere and fires nothing. On bare conv1 check
+        frames (16 each): no spacers 15 frames faulted; three at (0, 0) 1; three at the far corner 0, on any channel. (The mark channel is not usable: its center tap feeds the
+        marker feature at every position, and spacers at the far corner charged that corner neuron to the ceiling.)"""
+        t = 1 if l != 1 else 2
+        c = self.cores[t]
+        return spike(self.order[t], c.marker_in, c.in_hw - 1, c.in_hw - 1)
+
     def send(self, l, events):
+        """The phase's events in one write. Consecutive events to one core can lose or double a single kernel entry on
+        feature 0 of a vertically adjacent neuron pair (measured 11 October on the VGG-9 cores: 2 neurons of 16,384 in
+        5 of 6 bare check frames, at either threshold, not removed by a 1 ms pause between events); interleaving
+        `spacers` events to another core between every two events removed it (0 of 6 frames with three). The cost is
+        on the host side of the USB path, not on the chip's processing."""
         core = self.order[l]
         self._t0 = time.perf_counter()
         if events:
-            self.inbuf.write([spike(core, int(ch), int(x), int(y)) for ch, x, y in events])
+            out = []
+            sp = [self._spacer(l)] * self.spacers if self.spacers and len(self.cores) > 2 else []
+            for ch, x, y in events:
+                out.append(spike(core, int(ch), int(x), int(y))); out += sp
+            self.inbuf.write(out)
 
     def _collect(self, ev):
         for e in ev:

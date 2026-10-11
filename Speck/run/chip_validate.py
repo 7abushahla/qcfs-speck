@@ -40,10 +40,11 @@ def main():
     ap.add_argument("--round-bias", action="store_true", help="LEGACY exports only (see validate.py)")
     ap.add_argument("--post-barrier-ms", type=float, default=0.0, help="host pause after each marker (diagnostic)")
     ap.add_argument("--images", type=int, nargs="*", help="run these image indices instead of the first n")
+    ap.add_argument("--spacers", type=int, default=3, help="spacer events to an idle core between consecutive events")
     a = ap.parse_args()
     layers, imgs, labels, k, meta = load_layers(a.export)
     tag = pathlib.Path(a.export).stem.replace("_layers", "")
-    chip = ChipBackend(post_barrier_s=a.post_barrier_ms / 1e3)
+    chip = ChipBackend(post_barrier_s=a.post_barrier_ms / 1e3, spacers=a.spacers)
     t0 = time.time()
     r = Runner(layers, chip, a.schedule, shadow=ReferenceBackend(), k=k, round_bias=a.round_bias)
     setup_s = time.time() - t0
@@ -71,7 +72,7 @@ def main():
     hm = [h for x in rows for h in x["host_ms"] if h is not None]
     doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name,
                meta=dict(arch=meta["arch"], checkpoint=meta["checkpoint"]), schedule=a.schedule, T=a.T, k=k,
-               round_bias_legacy=a.round_bias, post_barrier_ms=a.post_barrier_ms, backend="speck2f, host routing (stage 1)", chip_cores=chip.order,
+               round_bias_legacy=a.round_bias, post_barrier_ms=a.post_barrier_ms, spacers=a.spacers, backend="speck2f, host routing (stage 1)", chip_cores=chip.order,
                registers_ok=chip.registers_ok, holds_measured=chip.holds, setup_s=round(setup_s, 1),
                summary=dict(images=len(rows), spike_mismatch=sum(x["spike_mismatch"] for x in rows),
                             phase_mismatch=sum(x["phase_mismatch"] for x in rows),
@@ -82,7 +83,7 @@ def main():
                            out_hw=c.out_hw, holds=c.holds, theta=c.theta) for c in r.cores],
                rows=rows)
     OUT.mkdir(parents=True, exist_ok=True)
-    path = OUT / (f"chip_{tag}_{a.schedule}_T{a.T}" + (f"_pb{a.post_barrier_ms:g}ms" if a.post_barrier_ms else "") + ".json")
+    path = OUT / (f"chip_{tag}_{a.schedule}_T{a.T}" + (f"_pb{a.post_barrier_ms:g}ms" if a.post_barrier_ms else "") + (f"_sp{a.spacers}" if a.spacers != 3 else "") + ".json")
     path.write_text(json.dumps(doc, indent=1))
     print(json.dumps(doc["summary"]), "->", path)
     chip.close()

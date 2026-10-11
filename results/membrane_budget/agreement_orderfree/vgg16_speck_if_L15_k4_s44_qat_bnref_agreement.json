@@ -1,0 +1,810 @@
+{
+ "checkpoint": "results/train_regen/vgg16_speck_if_L15_k4_s44_qat_bnref.pth",
+ "n": 10000,
+ "ceiling": "reset",
+ "T": {
+  "2": {
+   "acc_unbounded": 77.01,
+   "acc_chip": 77.01,
+   "decision_flips": 0,
+   "per_layer": [
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 6,
+     "floor": 0,
+     "can_reach": 42,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    }
+   ],
+   "neuron_steps": [
+    1310720000,
+    1310720000,
+    655360000,
+    655360000,
+    327680000,
+    327680000,
+    327680000,
+    163840000,
+    163840000,
+    163840000,
+    40960000,
+    40960000,
+    40960000,
+    200000
+   ],
+   "neuron_windows": [
+    655360000,
+    655360000,
+    327680000,
+    327680000,
+    163840000,
+    163840000,
+    163840000,
+    81920000,
+    81920000,
+    81920000,
+    20480000,
+    20480000,
+    20480000,
+    100000
+   ]
+  },
+  "4": {
+   "acc_unbounded": 84.5,
+   "acc_chip": 84.5,
+   "decision_flips": 0,
+   "per_layer": [
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 2,
+     "can_reach": 53,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 4834,
+     "floor": 22,
+     "can_reach": 8403,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 218,
+     "can_reach": 330,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 5,
+     "can_reach": 49,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    }
+   ],
+   "neuron_steps": [
+    2621440000,
+    2621440000,
+    1310720000,
+    1310720000,
+    655360000,
+    655360000,
+    655360000,
+    327680000,
+    327680000,
+    327680000,
+    81920000,
+    81920000,
+    81920000,
+    400000
+   ],
+   "neuron_windows": [
+    655360000,
+    655360000,
+    327680000,
+    327680000,
+    163840000,
+    163840000,
+    163840000,
+    81920000,
+    81920000,
+    81920000,
+    20480000,
+    20480000,
+    20480000,
+    100000
+   ]
+  },
+  "8": {
+   "acc_unbounded": 90.11,
+   "acc_chip": 90.11,
+   "decision_flips": 0,
+   "per_layer": [
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 162,
+     "floor": 7125,
+     "can_reach": 15203,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 6,
+     "floor": 0,
+     "can_reach": 16,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 2277,
+     "floor": 49,
+     "can_reach": 4110,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 55881,
+     "floor": 102924,
+     "can_reach": 244596,
+     "neurons_differ": 121,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 121
+    },
+    {
+     "ceil": 3046,
+     "floor": 35959,
+     "can_reach": 46429,
+     "neurons_differ": 268,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 268
+    },
+    {
+     "ceil": 0,
+     "floor": 34759,
+     "can_reach": 40760,
+     "neurons_differ": 437,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 437
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 1,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 1
+    }
+   ],
+   "neuron_steps": [
+    5242880000,
+    5242880000,
+    2621440000,
+    2621440000,
+    1310720000,
+    1310720000,
+    1310720000,
+    655360000,
+    655360000,
+    655360000,
+    163840000,
+    163840000,
+    163840000,
+    800000
+   ],
+   "neuron_windows": [
+    655360000,
+    655360000,
+    327680000,
+    327680000,
+    163840000,
+    163840000,
+    163840000,
+    81920000,
+    81920000,
+    81920000,
+    20480000,
+    20480000,
+    20480000,
+    100000
+   ]
+  },
+  "16": {
+   "acc_unbounded": 92.23,
+   "acc_chip": 92.23,
+   "decision_flips": 0,
+   "per_layer": [
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 5,
+     "floor": 26328,
+     "can_reach": 31856,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 5001,
+     "floor": 1857211,
+     "can_reach": 2885973,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 8886,
+     "floor": 29148,
+     "can_reach": 59830,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 39465,
+     "floor": 64717,
+     "can_reach": 163919,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 188409,
+     "floor": 4755781,
+     "can_reach": 5993671,
+     "neurons_differ": 2863,
+     "max_abs_diff": 2,
+     "sum_abs_diff": 2864
+    },
+    {
+     "ceil": 69631,
+     "floor": 1085595,
+     "can_reach": 1335210,
+     "neurons_differ": 6278,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 6278
+    },
+    {
+     "ceil": 618,
+     "floor": 788474,
+     "can_reach": 837951,
+     "neurons_differ": 10084,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 10084
+    },
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 56,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 56
+    }
+   ],
+   "neuron_steps": [
+    10485760000,
+    10485760000,
+    5242880000,
+    5242880000,
+    2621440000,
+    2621440000,
+    2621440000,
+    1310720000,
+    1310720000,
+    1310720000,
+    327680000,
+    327680000,
+    327680000,
+    1600000
+   ],
+   "neuron_windows": [
+    655360000,
+    655360000,
+    327680000,
+    327680000,
+    163840000,
+    163840000,
+    163840000,
+    81920000,
+    81920000,
+    81920000,
+    20480000,
+    20480000,
+    20480000,
+    100000
+   ]
+  },
+  "32": {
+   "acc_unbounded": 92.89,
+   "acc_chip": 92.89,
+   "decision_flips": 0,
+   "per_layer": [
+    {
+     "ceil": 0,
+     "floor": 0,
+     "can_reach": 0,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 13,
+     "floor": 509389,
+     "can_reach": 549345,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 3874,
+     "floor": 15147914,
+     "can_reach": 17794869,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 25,
+     "floor": 47590,
+     "can_reach": 55720,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 0,
+     "floor": 963,
+     "can_reach": 1253,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 2,
+     "floor": 1,
+     "can_reach": 6,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 367,
+     "floor": 362,
+     "can_reach": 993,
+     "neurons_differ": 0,
+     "max_abs_diff": 0,
+     "sum_abs_diff": 0
+    },
+    {
+     "ceil": 33238,
+     "floor": 81160289,
+     "can_reach": 96660422,
+     "neurons_differ": 35,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 35
+    },
+    {
+     "ceil": 99340,
+     "floor": 6614334,
+     "can_reach": 7877725,
+     "neurons_differ": 381,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 381
+    },
+    {
+     "ceil": 165139,
+     "floor": 5455288,
+     "can_reach": 6716070,
+     "neurons_differ": 903,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 903
+    },
+    {
+     "ceil": 455666,
+     "floor": 42273731,
+     "can_reach": 46952916,
+     "neurons_differ": 18446,
+     "max_abs_diff": 3,
+     "sum_abs_diff": 18619
+    },
+    {
+     "ceil": 238416,
+     "floor": 14495769,
+     "can_reach": 15949077,
+     "neurons_differ": 36387,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 36387
+    },
+    {
+     "ceil": 18352,
+     "floor": 5801117,
+     "can_reach": 6017441,
+     "neurons_differ": 50953,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 50953
+    },
+    {
+     "ceil": 1,
+     "floor": 11190,
+     "can_reach": 15696,
+     "neurons_differ": 309,
+     "max_abs_diff": 1,
+     "sum_abs_diff": 309
+    }
+   ],
+   "neuron_steps": [
+    20971520000,
+    20971520000,
+    10485760000,
+    10485760000,
+    5242880000,
+    5242880000,
+    5242880000,
+    2621440000,
+    2621440000,
+    2621440000,
+    655360000,
+    655360000,
+    655360000,
+    3200000
+   ],
+   "neuron_windows": [
+    655360000,
+    655360000,
+    327680000,
+    327680000,
+    163840000,
+    163840000,
+    163840000,
+    81920000,
+    81920000,
+    81920000,
+    20480000,
+    20480000,
+    20480000,
+    100000
+   ]
+  }
+ },
+ "layers": [
+  "conv1",
+  "conv2",
+  "conv3",
+  "conv4",
+  "conv5",
+  "conv6",
+  "conv7",
+  "conv8",
+  "conv9",
+  "conv10",
+  "conv11",
+  "conv12",
+  "conv13",
+  "fc1"
+ ],
+ "theta": [
+  76,
+  438,
+  846,
+  548,
+  476,
+  360,
+  414,
+  2050,
+  1154,
+  2688,
+  8548,
+  5854,
+  2252,
+  6888
+ ],
+ "neurons": [
+  65536,
+  65536,
+  32768,
+  32768,
+  16384,
+  16384,
+  16384,
+  8192,
+  8192,
+  8192,
+  2048,
+  2048,
+  2048,
+  10
+ ]
+}
