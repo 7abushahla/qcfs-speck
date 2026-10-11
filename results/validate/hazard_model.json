@@ -1,0 +1,28 @@
+{
+ "plain": {
+  "count_mismatch": 750,
+  "state_mismatch": 750,
+  "spikes": 6588
+ },
+ "window": {
+  "count_mismatch": 973,
+  "state_mismatch": 973,
+  "spikes": 5679
+ },
+ "nonzero": {
+  "count_mismatch": 972,
+  "state_mismatch": 972,
+  "spikes": 5680
+ },
+ "network_per_core": [
+  11308,
+  1889,
+  922,
+  437,
+  212,
+  105,
+  29,
+  9,
+  18
+ ]
+}

@@ -1,0 +1,107 @@
+[
+ {
+  "core": 0,
+  "layer": "conv1",
+  "theta": 112,
+  "feature": 3,
+  "neuron": [
+   16,
+   16
+  ],
+  "A": [
+   3,
+   15,
+   16
+  ],
+  "a": 120,
+  "B": [
+   3,
+   16,
+   16
+  ],
+  "u": 80,
+  "v0": -3,
+  "expect_in_order": -75,
+  "expect_merged": 37,
+  "burst": [
+   -3,
+   -3
+  ],
+  "spaced": [
+   -75,
+   -75
+  ],
+  "burst_verdict": "other [-3, -3]",
+  "spaced_verdict": "in order"
+ },
+ {
+  "core": 1,
+  "layer": "conv2",
+  "theta": 330,
+  "feature": 1,
+  "neuron": [
+   16,
+   16
+  ],
+  "A": [
+   10,
+   16,
+   16
+  ],
+  "a": 126,
+  "B": [
+   4,
+   15,
+   16
+  ],
+  "u": 115,
+  "v0": 209,
+  "expect_in_order": -110,
+  "expect_merged": 220,
+  "burst": [
+   209,
+   209
+  ],
+  "spaced": [
+   -110,
+   -110
+  ],
+  "burst_verdict": "other [209, 209]",
+  "spaced_verdict": "in order"
+ },
+ {
+  "core": 4,
+  "layer": "conv5",
+  "theta": 674,
+  "feature": 20,
+  "neuron": [
+   4,
+   4
+  ],
+  "A": [
+   25,
+   4,
+   3
+  ],
+  "a": 127,
+  "B": [
+   0,
+   4,
+   3
+  ],
+  "u": 91,
+  "v0": 552,
+  "expect_in_order": -86,
+  "expect_merged": 588,
+  "burst": [
+   552,
+   552
+  ],
+  "spaced": [
+   -86,
+   -86
+  ],
+  "burst_verdict": "other [552, 552]",
+  "spaced_verdict": "in order"
+ }
+]
