@@ -63,9 +63,11 @@ class MarkedChain:
     then check, then mark. Output features: cout_l real, marker, then two dead features (check and mark channels of
     the next core) unless last."""
 
-    def __init__(self, specs, h, theta, seed):
+    def __init__(self, specs, h, theta, seed, v0=None, low=FLOOR, weight_range=6):
         rng = np.random.default_rng(seed)
         self.specs, self.h, self.theta = specs, h, theta
+        self.v0 = theta // 2 if v0 is None else int(v0)        # uniform initial state of every real neuron
+        self.low = int(low)                                     # threshold_low, the floor clamp
         self.cores = list(range(len(specs)))
         last = len(specs) - 1
         self.W, mods = [], []
@@ -74,7 +76,7 @@ class MarkedChain:
         # counts are edited after sinabs sized the layer reads the kernel rows shifted by eight beyond 16 features
         # (measured 9 October on a 17-feature layer: feature 8 received the row written for feature 16).
         for l, (cin, cout) in enumerate(specs):
-            w = rng.integers(-6, 7, (cout, cin, 3, 3))
+            w = rng.integers(-weight_range, weight_range + 1, (cout, cin, 3, 3))
             self.W.append(w)
             extra_in = 3 if l > 0 else 2            # marker-in (l > 0), check, mark
             nin = cin + extra_in
@@ -99,7 +101,7 @@ class MarkedChain:
                 # dead feature at the floor would land on real neurons beyond 16 features; the marker is armed by a write
                 lyr.neurons_initial_value = np.full((c["nout"], h, h), theta // 2).tolist()
                 lyr.biases = [0] * c["nout"]
-                lyr.threshold_high, lyr.threshold_low = RAISED, FLOOR
+                lyr.threshold_high, lyr.threshold_low = RAISED, low
                 lyr.return_to_zero, lyr.leak_enable, lyr.monitor_enable = False, False, True
             ok, msg = samna.speck2f.validate_configuration(cfg)
             assert ok, msg
@@ -129,7 +131,7 @@ class MarkedChain:
         # the chip's neurons above bit 14 are never initialized; write v0 to every real neuron at its true address
         init = []
         for (core, a), (l, f, y, x) in self.addr.items():
-            e = samna.speck2f.event.WriteNeuronValue(); e.layer, e.address, e.neuron_state = core, a, self.theta // 2; init.append(e)
+            e = samna.speck2f.event.WriteNeuronValue(); e.layer, e.address, e.neuron_state = core, a, self.v0; init.append(e)
         self.inbuf.write(init)
         time.sleep(0.05 + 2e-5 * len(init))
         self.outbuf.get_events()
