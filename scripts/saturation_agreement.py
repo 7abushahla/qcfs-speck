@@ -61,7 +61,9 @@ def run_pair(layers, x0, T, ceiling="reset"):
             pos = F.conv2d(xc, w.clamp(min=0), stride=L.stride, padding=L.pad) + b.clamp(min=0)[None, :, None, None]
             neg = F.conv2d(xc, w.clamp(max=0), stride=L.stride, padding=L.pad) + b.clamp(max=0)[None, :, None, None]
             can_hits[l] += int(((v_c[l] + pos >= CEIL) | (v_c[l] + neg < FLOOR)).sum())
-            m = v_c[l] + pos + neg
+            # the membrane itself from the one convolution (the split halves are for the bound only: cuDNN's float32
+            # convolution is not exact for them, and a split sum changed 13 million window counts on VGG-16)
+            m = v_c[l] + F.conv2d(xc, w, stride=L.stride, padding=L.pad) + b[None, :, None, None]
             o = (m >= CEIL).to(dt); ceil_hits[l] += int(o.sum())
             m = torch.where(o > 0, torch.zeros_like(m), m) if ceiling == "reset" else m - o * CEIL
             s = (m >= L.theta).to(dt); v = m - s * L.theta
