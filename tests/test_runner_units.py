@@ -1,0 +1,239 @@
+"""Pure parts of the threshold-scheduled runner: lattices, the mark window, pooling to events, the bias frames, the
+extended kernels, the chip's per-event saturation rule, and the runner against the step-level rule on a small net."""
+import sys
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Speck"))
+from deploy.layers import Layer  # noqa: E402
+from run.runner import (FLOOR, MARK_W, RAISED, ReferenceBackend, Runner, bias_plan, build_cores,  # noqa: E402
+                        compare_step_level, lattice, mark_window, pool_events, route_spikes, split_magnitude,
+                        touch_counts)
+
+PADDED = (32, 16, 8, 4, 2, 1)
+CLASSIFIERS = ((4, 4, 0), (2, 2, 0), (1, 1, 0))      # (map, kernel, pad): a kernel covering the map, and the 1x1 output
+
+
+def test_lattice_padded_maps_touch_every_neuron_once():
+    for h in PADDED:
+        pts = lattice(h, 3, 1, 1, h)
+        assert pts[0] == (0, 0)
+        xs = sorted({x for x, _ in pts})
+        assert xs == list(range(0, h, 3)), (h, xs)
+        c = touch_counts([(0, x, y) for x, y in pts], h, 3, 1, 1, h)
+        assert c.shape == (h, h) and (c == 1).all(), h
+
+
+def test_lattice_classifier_kernels():
+    for h, k, p in CLASSIFIERS:
+        pts = lattice(h, k, 1, p, 1)
+        assert pts == [(0, 0)]
+        assert (touch_counts([(0, 0, 0)], h, k, 1, p, 1) == 1).all()
+
+
+def test_mark_window():
+    for h in PADDED:
+        m = mark_window(3, 1, h)
+        exp = np.zeros((h, h), bool)
+        exp[:2, :2] = True
+        assert (m == exp).all(), h
+    for h, k, p in CLASSIFIERS:
+        assert mark_window(k, p, 1).tolist() == [[True]]
+
+
+def test_pool_events_repeats_counts():
+    rng = np.random.default_rng(0)
+    counts = rng.integers(0, 2, (3, 8, 8))
+    ev = pool_events(counts, 2)
+    pooled = counts.reshape(3, 4, 2, 4, 2).sum(axis=(2, 4))
+    got = np.zeros_like(pooled)
+    for c, x, y in ev:
+        got[c, y, x] += 1
+    assert (got == pooled).all()
+    assert len(ev) == int(counts.sum())
+    assert max(Counter(ev).values()) == int(pooled.max())
+    # routing a spike list (any order) gives the same multiset of events as pooling its counts
+    spikes = [(int(c), int(x), int(y)) for c, y, x in zip(*np.nonzero(counts))]
+    rng.shuffle(spikes)
+    assert Counter(route_spikes(spikes, 2, 3)) == Counter(ev)
+    assert pool_events(counts, 1) == [(int(c), int(x), int(y)) for c, y, x in zip(*np.nonzero(counts))]
+
+
+def test_route_drops_dead_features():
+    assert route_spikes([(0, 3, 3), (4, 0, 0), (5, 1, 1), (6, 2, 2)], 2, 5) == [(0, 1, 1), (4, 0, 0)]
+
+
+def test_split_magnitude():
+    for b in (0, 1, -1, 127, 128, -255, 552, -553):
+        for n in range(1, 7):
+            p = split_magnitude(b, n)
+            assert sum(p) == b and len(p) == n and max(abs(q) for q in p) <= -(-abs(b) // n)
+
+
+def test_bias_plan_uniform():
+    p = bias_plan([100, -127, 0], 8, 3, 1, 8, ch=5)
+    assert p.mode == "uniform" and p.frames == 1 and p.exact and p.raised == []
+    assert p.check == [(5, x, y) for x, y in lattice(8, 3, 1, 1, 8)]
+    assert (p.kernel[0] == 100).all() and (p.kernel[1] == -127).all()
+    p = bias_plan([254, -200, 4], 8, 3, 1, 8, ch=5)
+    assert p.frames == 2 and p.exact and len(p.raised) == len(p.check)
+    assert p.check_sum.tolist() == [127, -100, 2] and p.delivered.tolist() == [254, -200, 4]
+    p = bias_plan([188, -143, 3], 8, 3, 1, 8, ch=5)        # not multiples of the frame count: rounded, reported
+    assert p.frames == 2 and not p.exact
+    assert p.delivered.tolist() == [188, -144, 4]
+    assert int(np.abs(p.kernel).max()) <= 127
+
+
+def test_bias_plan_taps_exact_on_classifier():
+    b = [552, -300, 7, 0]
+    p = bias_plan(b, 4, 4, 0, 1, ch=9)
+    assert p.mode == "taps" and p.frames == 5 and p.exact
+    assert p.check == [(9, 0, 0)] and len(p.raised) == 4 and len(set(p.raised)) == 4
+    assert int(np.abs(p.kernel).max()) <= 127
+    assert p.kernel.sum(axis=(1, 2)).tolist() == b
+    assert (p.check_sum + p.raised_sum).tolist() == b
+    # the 1x1 output layer has one tap, so a bias beyond 127 falls back to uniform frames
+    p = bias_plan([200, 10], 1, 1, 0, 1, ch=3)
+    assert p.mode == "uniform" and p.frames == 2
+
+
+def _layers_small(seed=0, bias=True):
+    g = torch.Generator().manual_seed(seed)
+    def w(*s, m=20):
+        return torch.randint(-m, m + 1, s, generator=g)
+    b = (lambda n, m: torch.randint(-m, m + 1, (n,), generator=g)) if bias else (lambda n, m: torch.zeros(n, dtype=torch.long))
+    return [Layer("c1", w(4, 3, 3, 3), 60, 30, 1, 1, 8, 8, 2, b(4, 140)),
+            Layer("c2", w(5, 4, 3, 3), 40, 20, 1, 1, 4, 4, 2, b(5, 30)),
+            Layer("fc", w(6, 5, 2, 2), 30, 15, 1, 0, 2, 1, 1, b(6, 300))]
+
+
+def test_extended_kernels():
+    cores = build_cores(_layers_small())
+    c0, c1, c2 = cores
+    assert (c0.nin, c0.nout, c0.check, c0.mark, c0.marker_in) == (5, 7, 3, 4, None)
+    assert (c1.nin, c1.nout, c1.marker_in, c1.check, c1.mark) == (7, 8, 4, 5, 6)
+    assert (c2.nin, c2.nout) == (8, 7)
+    for c in cores:
+        assert c.W[c.marker, c.mark, c.pad, c.pad] == MARK_W
+        assert np.count_nonzero(c.W[c.marker]) == 1                # the marker listens to the mark channel only
+        assert not c.W[:c.cout, c.mark].any()                      # the mark channel is zero to real features
+        assert not c.W[c.cout + 1:].any()                          # dead features have zero kernels
+        if c.marker_in is not None:
+            assert not c.W[:, c.marker_in].any()
+        assert int(np.abs(c.W).max()) <= 127
+
+
+def _single(w, theta, low=FLOOR):
+    L = Layer("one", torch.tensor(w), theta, 0, 1, 1, 8, 8)
+    rb = ReferenceBackend(low=low, fast=False)
+    rb.load(build_cores([L]))
+    return rb
+
+
+def test_chip_ceiling_and_floor_per_event():
+    w = np.zeros((2, 1, 3, 3), dtype=np.int64)
+    w[0, 0, 1, 1], w[1, 0, 1, 1] = 100, -100
+    rb = _single(w, 20, low=-2000)
+    rb.set_threshold(0, RAISED)
+    rb.send(0, [(0, 2, 2)] * 301)                   # the last event stays held, 300 processed
+    v = rb.read_states(0)
+    assert v[0, 2, 2] == 30000 and v[1, 2, 2] == -2000
+    rb.send(0, [(0, 2, 2)] * 40)
+    sp = rb.wait_marker(0)["spikes"]
+    assert sum(1 for f, x, y in sp if (f, x, y) == (0, 2, 2)) == 1
+    assert rb.read_states(0)[0, 2, 2] == 1200           # reset to 0 at the crossing event, then 12 more
+    rb.set_threshold(0, 20)
+    rb.send(0, [(1, 2, 2)])                             # releases the held event, tested at 20
+    assert rb.read_states(0)[0, 2, 2] == 1300 - 20
+
+
+def test_fast_raised_path_equals_per_event():
+    rng = np.random.default_rng(3)
+    for trial in range(6):
+        big = trial >= 3                                # these reach the ceiling and the floor: the fast path falls back
+        w = rng.integers(-5, 6, (3, 2, 3, 3))
+        if big:
+            w[0], w[1], w[2] = rng.integers(0, 128, (2, 3, 3)), rng.integers(-127, 1, (2, 3, 3)), rng.integers(-127, 128, (2, 3, 3))
+        L = Layer("t", torch.tensor(w), 50, 25, 1, 1, 8, 8)
+        cores = build_cores([L])
+        n = 6000
+        evs = [(int(c), int(x), int(y)) for c, x, y in zip(rng.integers(0, 2, n), rng.integers(0, 8, n),
+                                                           rng.integers(0, 8, n))]
+        out = []
+        for fast in (True, False):
+            rb = ReferenceBackend(fast=fast)
+            rb.load(cores)
+            rb.send(0, evs)
+            out.append((rb.read_states(0), sorted(rb.wait_marker(0)["spikes"]), rb.st[0].ceil_events, rb.st[0].floor_events))
+        assert (out[0][0] == out[1][0]).all() and out[0][1] == out[1][1], trial
+        if big:
+            assert out[1][2] > 0 and out[1][3] > 0, out[1][2:]
+        else:
+            assert out[1][2] == 0 and out[1][3] == 0
+
+
+def test_bias_delivered_per_step():
+    """One step of a zero-input core adds exactly the delivered bias (a high threshold keeps every neuron silent)."""
+    for (h, k, p, out_hw), b in (((8, 3, 1, 8), [300, -250, 5]), ((4, 4, 0, 1), [552, -300, 7])):
+        L = Layer("b", torch.zeros(3, 1, k, k, dtype=torch.long), 30000, 0, 1, p, h, out_hw, 1, torch.tensor(b))
+        r = Runner([L], ReferenceBackend(), "step")
+        res = r.run([[]], 1)
+        st = res["states"][0][0]
+        for f in range(3):
+            assert (st[f] == r.cores[0].plan.delivered[f]).all(), (h, f, st[f], r.cores[0].plan.delivered[f])
+
+
+def test_runner_matches_step_level_rule_without_saturation():
+    layers = _layers_small(1)
+    g = torch.Generator().manual_seed(5)
+    img = torch.randint(0, 16, (3, 8, 8), generator=g)
+    from run.runner import image_planes
+    for T in (1, 4):
+        L0 = layers[0]
+        # the first layer is driven by the 12 bit planes of a 4-bit image; widen its kernel accordingly
+        r = Runner([Layer(L0.name, L0.w.repeat(1, 4, 1, 1), L0.theta, L0.v0, 1, 1, 8, 8, 2, L0.bias)] + layers[1:],
+                   ReferenceBackend(), "step", k=4)
+        out = r.run(img, T)
+        assert out["markers_ok"]
+        cmp = compare_step_level(r.cores, image_planes(img, 4), out, T)
+        assert cmp["local_mismatch_unsaturated"] == 0, cmp
+        assert cmp["saturated_neuron_steps"] == 0
+        assert cmp["free_spike_mismatch"] == 0 and cmp["free_state_mismatch"] == 0, cmp
+
+
+def test_two_consecutive_1x1_layers():
+    """A classifier kernel on the 4x4 map, then two 1x1 layers (vgg9fc's FC2 and output): lattices, coverage, control
+    channels, the mark window and the runner against the step-level rule."""
+    g = torch.Generator().manual_seed(7)
+    def w(*s, m=30):
+        return torch.randint(-m, m + 1, s, generator=g)
+    layers = [Layer("c1", w(4, 12, 3, 3), 60, 30, 1, 1, 8, 8, 2, w(4, m=100)),
+              Layer("fc1", w(6, 4, 4, 4), 50, 25, 1, 0, 4, 1, 1, w(6, m=400)),
+              Layer("fc2", w(5, 6, 1, 1, m=60), 40, 20, 1, 0, 1, 1, 1, w(5, m=200)),
+              Layer("out", w(3, 5, 1, 1, m=60), 30, 15, 1, 0, 1, 1, 1, w(3, m=90))]
+    cores = build_cores(layers)
+    for c in cores[1:]:
+        assert c.lattice == [(0, 0)] and c.out_hw == 1
+        assert (touch_counts(c.plan.check, c.in_hw, c.k, 1, c.pad, 1) == 1).all()
+        assert mark_window(c.k, c.pad, 1).tolist() == [[True]]
+        assert c.W[c.marker, c.mark, 0, 0] == MARK_W
+    assert [c.plan.mode for c in cores] == ["uniform", "taps", "uniform", "uniform"]
+    assert (cores[2].nin, cores[2].nout, cores[3].nin, cores[3].nout) == (6 + 3, 5 + 3, 5 + 3, 3 + 1)
+    from run.runner import image_planes
+    img = torch.randint(0, 16, (3, 8, 8), generator=g)
+    for T in (1, 5):
+        r = Runner(layers, ReferenceBackend(), "step", k=4)
+        out = r.run(img, T)
+        assert out["markers_ok"] and out["dead_spikes"] == 0
+        cmp = compare_step_level(r.cores, image_planes(img, 4), out, T)
+        assert cmp["local_mismatch_unsaturated"] == 0 and cmp["free_spike_mismatch"] == 0, cmp
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print(f"PASS {name}")

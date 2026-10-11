@@ -1,0 +1,65 @@
+"""Export a QAT checkpoint's integer layers and a few k-bit test images to a small torch file.
+
+The runner and the Specksim backend need only the integer layers (kernel, bias, Theta, v0, geometry, pooling) and the
+k-bit images. The Speck environment lacks the training stack and torchvision, so the conversion runs where the
+training stack is (CPU only) and the file is copied over:
+  python Speck/run/export_layers.py <checkpoint.pth> <out.pt> [--n 10] [--offset 0]
+Load it with load_layers(path) -> (layers, images, labels, k, meta).
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import pathlib
+import sys
+
+import torch
+
+REPO_ROOT = pathlib.Path(os.environ.get("QCFS_SPECK_ROOT", pathlib.Path(__file__).resolve().parents[2]))
+for _p in ("QCFS", "QCFSActQ", "common", "Speck", "scripts"):
+    if str(REPO_ROOT / _p) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / _p))
+
+FIELDS = ("name", "w", "theta", "v0", "stride", "pad", "in_hw", "out_hw", "pool_after", "bias")
+
+
+def export(ckpt, out, n=10, offset=0):
+    from torchvision import datasets, transforms
+    from deploy.layers import layers_from_checkpoint
+    from deploy.reference import predict, reference
+    from input_quant import quantize_pixels
+    from sweep_cifar10 import default_cifar10_root
+    ck = torch.load(ckpt, map_location="cpu", weights_only=False)
+    k = int(ck["record"]["args"]["k"])
+    arch = ck["record"]["args"]["arch"]
+    layers = layers_from_checkpoint(ckpt)
+    ds = datasets.CIFAR10(default_cifar10_root(), train=False, download=False, transform=transforms.ToTensor())
+    idx = list(range(offset, offset + n))
+    imgs = torch.stack([quantize_pixels(ds[i][0], k) for i in idx]).to(torch.uint8)
+    labels = torch.tensor([ds[i][1] for i in idx])
+    preds = {T: [predict(reference(layers, imgs[j].long(), T, k)[0][-1]) for j in range(n)] for T in (2, 8)}
+    blob = dict(arch=arch, k=k, checkpoint=pathlib.Path(ckpt).name, test_indices=idx, images=imgs, labels=labels,
+                reference_predictions=preds,
+                layers=[{f: getattr(L, f) for f in FIELDS} for L in layers])
+    torch.save(blob, out)
+    print(f"{arch}: {len(layers)} layers, theta {[L.theta for L in layers]}, "
+          f"max|b| {[int(L.bias.abs().max()) for L in layers]}, {n} images -> {out}; reference predictions {preds}")
+
+
+def load_layers(path):
+    """(layers, images [N, 3, H, W] LongTensor, labels, k, meta) from an export file."""
+    from deploy.layers import Layer
+    blob = torch.load(path, map_location="cpu", weights_only=False)
+    layers = [Layer(**d) for d in blob["layers"]]
+    meta = {key: blob[key] for key in ("arch", "checkpoint", "test_indices", "reference_predictions")}
+    return layers, blob["images"].long(), blob["labels"], int(blob["k"]), meta
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("checkpoint")
+    ap.add_argument("out")
+    ap.add_argument("--n", type=int, default=10)
+    ap.add_argument("--offset", type=int, default=0)
+    a = ap.parse_args()
+    export(a.checkpoint, a.out, a.n, a.offset)

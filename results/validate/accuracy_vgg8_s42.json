@@ -1,0 +1,28 @@
+{
+ "export": "vgg8_s42_layers.pt",
+ "arch": "vgg8_speck",
+ "n": 1000,
+ "T": {
+  "2": {
+   "plain_trained_bias": 31.3,
+   "plain_delivered_bias": 32.7,
+   "modeled": 36.3,
+   "ties_modeled": 554,
+   "decisions_changed_by_extra_tests": 263
+  },
+  "8": {
+   "plain_trained_bias": 78.6,
+   "plain_delivered_bias": 78.7,
+   "modeled": 78.6,
+   "ties_modeled": 125,
+   "decisions_changed_by_extra_tests": 71
+  },
+  "16": {
+   "plain_trained_bias": 84.0,
+   "plain_delivered_bias": 84.1,
+   "modeled": 84.1,
+   "ties_modeled": 51,
+   "decisions_changed_by_extra_tests": 38
+  }
+ }
+}

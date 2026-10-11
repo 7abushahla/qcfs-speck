@@ -1,0 +1,151 @@
+{
+ "date": "2026-10-11T15:27:43",
+ "rungs": [
+  {
+   "case": "a_h8_one_core_32x32x16",
+   "schedule": "step",
+   "T": 6,
+   "neurons": 16384,
+   "steps": 6,
+   "spike_mismatch": 0,
+   "state_mismatch": 0,
+   "phase_mismatch": 0,
+   "markers_ok": true,
+   "dead_spikes": 0,
+   "neuron_steps": 98304,
+   "replayed_phases": 0,
+   "seconds": 0.52,
+   "spikes_per_layer": [
+    11484
+   ],
+   "saturated_neuron_steps_per_layer": [
+    0
+   ],
+   "ceiling_events": 0,
+   "floor_events": 0,
+   "step_level": {
+    "free_spike_mismatch": 0,
+    "free_state_mismatch": 0,
+    "local_mismatch": 0,
+    "local_mismatch_unsaturated": 0,
+    "saturated_neuron_steps": 0,
+    "neuron_steps": 98304,
+    "no_extra_tests_mismatch": 0
+   },
+   "exact": true,
+   "h8_specksim_recorded_spikes": [
+    2497,
+    2324,
+    1877,
+    1836,
+    1554,
+    1396
+   ],
+   "spikes_per_step": [
+    2497,
+    2324,
+    1877,
+    1836,
+    1554,
+    1396
+   ],
+   "vs_h8_specksim_step_rule_spike_mismatch": 0,
+   "vs_h8_marker_modeled_step_mismatch": 0
+  },
+  {
+   "case": "b_two_core_chain_pool",
+   "schedule": "step",
+   "T": 20,
+   "neurons": 518,
+   "steps": 20,
+   "spike_mismatch": 0,
+   "state_mismatch": 0,
+   "phase_mismatch": 0,
+   "markers_ok": true,
+   "dead_spikes": 0,
+   "neuron_steps": 10360,
+   "replayed_phases": 0,
+   "seconds": 0.5,
+   "spikes_per_layer": [
+    4717,
+    43
+   ],
+   "saturated_neuron_steps_per_layer": [
+    0,
+    0
+   ],
+   "ceiling_events": 0,
+   "floor_events": 0,
+   "step_level": {
+    "free_spike_mismatch": 0,
+    "free_state_mismatch": 0,
+    "local_mismatch": 0,
+    "local_mismatch_unsaturated": 0,
+    "saturated_neuron_steps": 0,
+    "neuron_steps": 10360,
+    "no_extra_tests_mismatch": 159
+   },
+   "exact": true,
+   "bias_plans": [
+    {
+     "mode": "uniform",
+     "frames": 2,
+     "exact": false
+    },
+    {
+     "mode": "taps",
+     "frames": 4,
+     "exact": true
+    }
+   ]
+  },
+  {
+   "case": "sat_chain_ceiling_floor",
+   "schedule": "step",
+   "T": 8,
+   "neurons": 518,
+   "steps": 8,
+   "spike_mismatch": 0,
+   "state_mismatch": 0,
+   "phase_mismatch": 0,
+   "markers_ok": true,
+   "dead_spikes": 0,
+   "neuron_steps": 4144,
+   "replayed_phases": 12,
+   "seconds": 8.23,
+   "spikes_per_layer": [
+    2942,
+    62
+   ],
+   "saturated_neuron_steps_per_layer": [
+    594,
+    28
+   ],
+   "ceiling_events": 220,
+   "floor_events": 30805,
+   "step_level": {
+    "free_spike_mismatch": 206,
+    "free_state_mismatch": 848,
+    "local_mismatch": 419,
+    "local_mismatch_unsaturated": 0,
+    "saturated_neuron_steps": 622,
+    "neuron_steps": 4144,
+    "no_extra_tests_mismatch": 342
+   },
+   "exact": true,
+   "bias_plans": [
+    {
+     "mode": "uniform",
+     "frames": 2,
+     "exact": false
+    },
+    {
+     "mode": "taps",
+     "frames": 4,
+     "exact": true
+    }
+   ]
+  }
+ ],
+ "all_exact": true
+}

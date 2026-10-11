@@ -1,0 +1,28 @@
+{
+ "export": "vgg9fc_L8_s42_layers.pt",
+ "arch": "vgg9fc_speck",
+ "n": 1000,
+ "T": {
+  "2": {
+   "plain_trained_bias": 25.0,
+   "plain_delivered_bias": 24.4,
+   "modeled": 30.3,
+   "ties_modeled": 630,
+   "decisions_changed_by_extra_tests": 285
+  },
+  "8": {
+   "plain_trained_bias": 75.0,
+   "plain_delivered_bias": 75.8,
+   "modeled": 76.5,
+   "ties_modeled": 129,
+   "decisions_changed_by_extra_tests": 107
+  },
+  "16": {
+   "plain_trained_bias": 82.5,
+   "plain_delivered_bias": 83.1,
+   "modeled": 83.8,
+   "ties_modeled": 60,
+   "decisions_changed_by_extra_tests": 55
+  }
+ }
+}
