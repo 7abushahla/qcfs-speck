@@ -8,6 +8,11 @@ overflowed neuron in the unbounded reference holds at least 32767 and fires from
 32767 / theta steps, the reset neuron fires only in steps whose own input reaches theta, so the two can differ only
 in later steps in which the overflowed neuron's input falls below its threshold.
 
+Also counted (can_reach): the neuron-steps that can reach a limit in some order of their events, which is the set the
+chip's own event order can affect (h9_floor_models.py, 11 October): the state before the step plus all the step's
+positive contributions (positive kernel taps times the input, positive bias) reaches 32767, or plus all the negative
+ones falls below the floor. Exactness to the reference is stated for every neuron-step outside this set.
+
 Usage: python scripts/saturation_agreement.py results/train/<tag>_qat_bnref.pth [...] --T 2 4 8 16 32 --n 10000
 """
 import argparse
@@ -42,7 +47,7 @@ def run_pair(layers, x0, T, ceiling="reset"):
     v_c = [t.clone() for t in v_u]
     cnt_u = [torch.zeros_like(t) for t in v_u]
     cnt_c = [torch.zeros_like(t) for t in v_u]
-    ceil_hits = [0] * len(layers); floor_hits = [0] * len(layers)
+    ceil_hits = [0] * len(layers); floor_hits = [0] * len(layers); can_hits = [0] * len(layers)
     for _ in range(T):
         xu = xc = x0
         for l, L in enumerate(layers):
@@ -53,14 +58,17 @@ def run_pair(layers, x0, T, ceiling="reset"):
             xu = F.avg_pool2d(s, L.pool_after) * (L.pool_after ** 2) if L.pool_after > 1 else s
             # saturating: overflow fires once and resets to zero (the chip) or subtracts 32767 (Specksim), applied
             # on the step's total; the floor clamps
-            m = v_c[l] + F.conv2d(xc, w, stride=L.stride, padding=L.pad) + b[None, :, None, None]
+            pos = F.conv2d(xc, w.clamp(min=0), stride=L.stride, padding=L.pad) + b.clamp(min=0)[None, :, None, None]
+            neg = F.conv2d(xc, w.clamp(max=0), stride=L.stride, padding=L.pad) + b.clamp(max=0)[None, :, None, None]
+            can_hits[l] += int(((v_c[l] + pos >= CEIL) | (v_c[l] + neg < FLOOR)).sum())
+            m = v_c[l] + pos + neg
             o = (m >= CEIL).to(dt); ceil_hits[l] += int(o.sum())
             m = torch.where(o > 0, torch.zeros_like(m), m) if ceiling == "reset" else m - o * CEIL
             s = (m >= L.theta).to(dt); v = m - s * L.theta
             fl = (v < FLOOR); floor_hits[l] += int(fl.sum())
             v_c[l] = torch.clamp(v, min=FLOOR); s = s + o; cnt_c[l] += s
             xc = F.avg_pool2d(s, L.pool_after) * (L.pool_after ** 2) if L.pool_after > 1 else s
-    return cnt_u, cnt_c, ceil_hits, floor_hits
+    return cnt_u, cnt_c, ceil_hits, floor_hits, can_hits
 
 
 def predict(counts):
@@ -99,14 +107,14 @@ def main():
                    neurons=[int(torch.tensor(L.shape).prod()) for L in layers])
         t0 = time.time()
         for T in a.T:
-            per = [dict(ceil=0, floor=0, neurons_differ=0, max_abs_diff=0, sum_abs_diff=0) for _ in layers]
+            per = [dict(ceil=0, floor=0, can_reach=0, neurons_differ=0, max_abs_diff=0, sum_abs_diff=0) for _ in layers]
             hit_u = hit_c = flips = 0
             for s0 in range(0, n, a.batch):
                 xb = xs[s0:s0 + a.batch].to(dev); yb = ys[s0:s0 + a.batch]
-                cu, cc, ch, fh = run_pair(layers, xb, T, a.ceiling)
+                cu, cc, ch, fh, cr = run_pair(layers, xb, T, a.ceiling)
                 for l in range(len(layers)):
                     d = (cu[l] - cc[l]).abs()
-                    per[l]["ceil"] += ch[l]; per[l]["floor"] += fh[l]
+                    per[l]["ceil"] += ch[l]; per[l]["floor"] += fh[l]; per[l]["can_reach"] += cr[l]
                     per[l]["neurons_differ"] += int((d > 0).sum()); per[l]["max_abs_diff"] = max(per[l]["max_abs_diff"], int(d.max()))
                     per[l]["sum_abs_diff"] += int(d.sum())
                 pu, pc = predict(cu[-1]).cpu(), predict(cc[-1]).cpu()
@@ -115,10 +123,11 @@ def main():
                        neuron_steps=[nn_ * n * T for nn_ in res["neurons"]], neuron_windows=[nn_ * n for nn_ in res["neurons"]])
             res["T"][str(T)] = row
             sat = sum(l_["ceil"] + l_["floor"] for l_ in per); tot = sum(row["neuron_steps"])
+            can = sum(l_["can_reach"] for l_ in per)
             diff = sum(l_["neurons_differ"] for l_ in per); totw = sum(row["neuron_windows"])
             worst = max(range(len(layers)), key=lambda l: per[l]["neurons_differ"])
             print(f"[{tag}|{a.ceiling}] T={T:>2}: acc {row['acc_unbounded']:.2f} vs {row['acc_chip']:.2f}, flips {flips}/{n}; "
-                  f"saturating neuron-steps {sat} of {tot} ({100 * sat / tot:.4f}%); neuron windows with a different count {diff} of {totw} "
+                  f"saturating neuron-steps {sat} of {tot} ({100 * sat / tot:.4f}%), can reach a limit {can} ({100 * can / tot:.4f}%); neuron windows with a different count {diff} of {totw} "
                   f"({100 * diff / totw:.4f}%), worst layer {layers[worst].name} ({per[worst]['neurons_differ']}, max |diff| {per[worst]['max_abs_diff']})   ({time.time() - t0:.0f}s)", flush=True)
         (out_dir / f"{tag}_agreement{'' if a.ceiling == 'reset' else '_subtract'}.json").write_text(json.dumps(res, indent=1))
 
