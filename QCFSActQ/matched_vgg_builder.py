@@ -4,7 +4,7 @@ QCFSActQ VGG16 builder (torchvision CIFAR head + ReLU → QCFSActQ).
 Mirrors :mod:`matched_resnet_builder` in layout and conventions:
 
   * Backbone: **only** :func:`torchvision.models.vgg16_bn` (``weights=None``).
-  * CIFAR: ``AdaptiveAvgPool2d((1, 1))`` + classifier ``512 → 4096 → 4096 → K``.
+  * CIFAR: average pooling as in the QCFS paper, ``AdaptiveAvgPool2d((1, 1))`` + classifier ``512 → 4096 → 4096 → K``.
   * Matched path: ``_replace_relu_with_qcfsactq`` + :func:`split_shared_quantizers`
     (same imports as ResNet18).
   * IF path: class ``QCFSVGG16`` — torchvision stack with ``IF`` at every ``ReLU`` site
@@ -42,6 +42,10 @@ def _build_torchvision_vgg16_bn_cifar(
     All nonlinearities are ``nn.ReLU`` for the same replacement pipeline as ResNet18.
     """
     m = tv_vgg16_bn(weights=None)
+    # the QCFS paper's VGG16 (Models/VGG.py, BN variant) pools by averaging; torchvision max-pools
+    for i, layer in enumerate(m.features):
+        if isinstance(layer, nn.MaxPool2d):
+            m.features[i] = nn.AvgPool2d(kernel_size=2, stride=2)
     m.avgpool = nn.AdaptiveAvgPool2d((1, 1))
     drop = nn.Dropout(dropout) if dropout and dropout > 0 else nn.Identity()
     drop2 = nn.Dropout(dropout) if dropout and dropout > 0 else nn.Identity()
