@@ -42,8 +42,10 @@ def _completion_forward(site: ScaledNeuronSJ, T: int):
 
 @torch.no_grad()
 def completion_eval(snn: nn.Module, m_if: nn.Module, loader, T: int, device, limit: int | None = None) -> dict:
-    snn = snn.to(device).eval()
-    m_if = m_if.to(device).eval()
+    """Both sides run in float64: the neuron sums 0.5 + z + ... + z while the ANN computes L x + 0.5, and in float32
+    the two orders differ by one level at ties (observed on a trained VGG-16: e_a = theta / T with n_d = 0)."""
+    snn = snn.to(device).double().eval()
+    m_if = m_if.to(device).double().eval()
     ann_sites = [m for m in m_if.modules() if isinstance(m, IF)]
     for s in ann_sites:
         s.T = 0                                      # ANN mode: ANN_q
@@ -61,7 +63,7 @@ def completion_eval(snn: nn.Module, m_if: nn.Module, loader, T: int, device, lim
         for x, y in loader:
             if limit is not None and n >= limit:
                 break
-            x, y = x.to(device), y.to(device)
+            x, y = x.to(device).double(), y.to(device)
             acts_ann.clear()
             acts_c.clear()
             logits_ann = m_if(x)
@@ -84,5 +86,7 @@ def completion_eval(snn: nn.Module, m_if: nn.Module, loader, T: int, device, lim
         for s in sites:
             s.neuron.v_threshold = 1.0
             s.reset()
+        snn.float()
+        m_if.float()
     return dict(acc_ann=100.0 * correct_ann / max(n, 1), acc_completion=100.0 * correct_c / max(n, 1),
                 e_a=e_a, n_d=n_d, n=n, T=T)

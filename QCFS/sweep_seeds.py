@@ -37,7 +37,7 @@ from qcfs_equiv_models import (
 from qcfs_snn_pipeline import canonical_snn_from_if_model
 from utils import train, val, seed_all
 
-T_VALUES = [1, 2, 3, 4, 5, 8, 15, 16, 32]
+T_VALUES = [2, 3, 15, 255]
 
 
 def run_one_seed(
@@ -54,8 +54,13 @@ def run_one_seed(
     results_dir: Path,
     data_root: Path | None,
     results_tag: str | None = None,
+    select: str = "val5000",
+    t_values=None,
+    max_steps: int | None = None,
+    eval_limit: int | None = None,
 ):
-    """Train QCFS, evaluate ANN + SNN, save results JSON."""
+    """Train QCFS, select on val5000 (or the test set, the QCFS code's protocol), evaluate the test set once,
+    the SNN at every T and completion at T = L, save results JSON beside the selected checkpoint."""
 
     stem = sweep_result_stem("QCFS", arch, L, seed)
     result_path = results_dir / f"{stem}.json"
@@ -81,9 +86,15 @@ def run_one_seed(
 
     model.to(device)
 
-    train_loader, test_loader = get_sweep_cifar10_loaders(
-        batch_size, workers, dl_gen, data_root=data_root
-    )
+    if select == "val5000":
+        train_loader, val_loader, test_loader = get_sweep_cifar10_loaders(
+            batch_size, workers, dl_gen, data_root=data_root, val=True)
+    else:                                   # the QCFS paper's own protocol, kept for reference runs only
+        train_loader, test_loader = get_sweep_cifar10_loaders(batch_size, workers, dl_gen, data_root=data_root)
+        val_loader = test_loader
+    if max_steps:                           # probe runs: a few fixed batches per epoch
+        import itertools
+        train_loader = list(itertools.islice(train_loader, max_steps))
 
     criterion = nn.CrossEntropyLoss().to(device)
     optimizer = torch.optim.SGD(
@@ -91,7 +102,7 @@ def run_one_seed(
     )
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
 
-    best_acc = 0.0
+    best_acc, best_epoch = 0.0, 0
     ckpt_path = results_dir / f"{stem}.pth"
 
     for epoch in range(epochs):
@@ -99,21 +110,21 @@ def run_one_seed(
             model, device, train_loader, criterion, optimizer, 0
         )
         scheduler.step()
-        test_acc = val(model, test_loader, device, 0)
+        sel_acc = val(model, val_loader, device, 0)
 
         print(
             f"  [seed={seed}] epoch {epoch + 1}/{epochs}  "
-            f"loss={loss:.4f}  train={train_acc:.2f}%  test={test_acc:.2f}%"
+            f"loss={loss:.4f}  train={train_acc:.2f}%  {select}={sel_acc:.2f}%"
         )
 
-        if test_acc > best_acc:
-            best_acc = test_acc
+        if sel_acc > best_acc:
+            best_acc, best_epoch = sel_acc, epoch + 1
             torch.save(model.state_dict(), ckpt_path)
 
     train_time = time.time() - t0
     print(
         f"  [seed={seed}] Training done in {train_time/60:.1f} min  "
-        f"best ANN acc={best_acc:.2f}%"
+        f"best {select} acc={best_acc:.2f}% (epoch {best_epoch})"
     )
 
     model.load_state_dict(
@@ -126,12 +137,19 @@ def run_one_seed(
 
     snn_model = canonical_snn_from_if_model(model, device, arch=arch)
 
+    eval_loader = test_loader
+    if eval_limit:                          # probe runs: SNN and completion on a few test batches
+        import itertools
+        eval_loader = list(itertools.islice(test_loader, max(1, eval_limit // batch_size)))
     snn_acc = {}
-    for T in T_VALUES:
-        accs = eval_snn_sj(test_loader, snn_model, device, sim_len=T)
+    for T in (t_values or T_VALUES):
+        accs = eval_snn_sj(eval_loader, snn_model, device, sim_len=T)
         snn_acc[str(T)] = round(accs[-1].item() * 100, 4)
-        print(f"  [seed={seed}] SNN T={T:>2}  acc={snn_acc[str(T)]:.2f}%")
+        print(f"  [seed={seed}] SNN T={T:>3}  acc={snn_acc[str(T)]:.2f}%")
 
+    from completion_sj import completion_eval
+    comp = completion_eval(snn_model, model, eval_loader, T=L, device=device)   # same SNN object as the T loop
+    print(f"  [seed={seed}] completion T={L}  acc={comp['acc_completion']:.2f}%  e_a={comp['e_a']:.3g}  n_d={comp['n_d']}")
     del snn_model
 
     result = {
@@ -141,8 +159,12 @@ def run_one_seed(
         "seed": seed,
         "epochs": epochs,
         "det": det,
+        "select": select,
+        "selected_epoch": best_epoch,
+        "val_acc": round(best_acc, 4),
         "ann_acc": round(ann_acc, 4),
         "snn_acc": snn_acc,
+        "completion": comp,
         "train_time_s": round(train_time, 1),
     }
     if results_tag:
@@ -192,6 +214,11 @@ def main():
         help="CIFAR-10 root directory (default: $CIFAR10_ROOT or data/cifar10)",
     )
     parser.add_argument("--dev", type=str, default="0")
+    parser.add_argument("--select", choices=("val5000", "test"), default="val5000",
+                        help="checkpoint selection set; val5000 is the paper's protocol, test is the QCFS code's")
+    parser.add_argument("--T-values", default=",".join(map(str, T_VALUES)), help="SNN horizons to evaluate")
+    parser.add_argument("--max-steps-per-epoch", type=int, default=None, help="probe runs only")
+    parser.add_argument("--eval-limit", type=int, default=None, help="probe runs only: images for SNN and completion")
     parser.add_argument(
         "--results-tag",
         type=str,
@@ -229,7 +256,8 @@ def main():
     print(
         f"CIFAR-10 root: {data_root if data_root is not None else default_cifar10_root()}"
     )
-    print(f"T values for SNN: {T_VALUES}")
+    t_values = [int(v) for v in args.T_values.split(",") if v.strip()]
+    print(f"T values for SNN: {t_values}  (completion at T = L)  selection on {args.select}")
     print(f"Results dir: {results_dir}")
 
     for seed in seeds:
@@ -247,6 +275,10 @@ def main():
             results_dir,
             data_root,
             results_tag=args.results_tag,
+            select=args.select,
+            t_values=t_values,
+            max_steps=args.max_steps_per_epoch,
+            eval_limit=args.eval_limit,
         )
 
     agg_hint = "python ../scripts/aggregate_sweep.py"

@@ -199,6 +199,16 @@ def print_table(results: dict, out=sys.stdout):
 
         # ── ANN ─────────────────────────────────────────────────────────
         print(f"  ANN (FP32):  {fmt(ann_mean, ann_std)}%", file=out)
+        sel = [r for r in runs if "val_acc" in r]
+        if sel:
+            v = np.array([r["val_acc"] for r in sel])
+            print(f"  Selected on {sel[0].get('select', '?')}: val {fmt(v.mean(), v.std())}%  "
+                  f"epochs {[r.get('selected_epoch') for r in sel]}", file=out)
+        comp = [r["completion"] for r in runs if isinstance(r.get("completion"), dict)]
+        if comp:
+            c = np.array([x["acc_completion"] for x in comp])
+            print(f"  Completion (T=L):  {fmt(c.mean(), c.std())}%   e_a max {max(x['e_a'] for x in comp):.3g}   "
+                  f"n_d sum {sum(x['n_d'] for x in comp)}  over {len(comp)} seeds", file=out)
 
         tt = train_hours_mean_std(runs)
         if tt is not None:

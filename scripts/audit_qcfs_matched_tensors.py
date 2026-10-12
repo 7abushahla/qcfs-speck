@@ -189,11 +189,11 @@ def _load(path: Path):
     return torch.load(path, map_location="cpu", weights_only=True)
 
 
-def checkpoint_audit(arch, L, seed, loader, device, ckpt_root: Path) -> dict:
+def checkpoint_audit(arch, L, seed, loader, device, ckpt_root: Path, results_tag: str | None = None) -> dict:
     m_if = build_qcfs_equiv_model(arch, "if", L=L, num_classes=10, thresh=8.0)
     m_mt = build_qcfs_equiv_model(arch, "matched", L=L, num_classes=10, thresh=8.0)
-    f_if = ckpt_root / "QCFS" / "sweep-results" / f"{sweep_result_stem('QCFS', arch, L, seed)}.pth"
-    f_mt = ckpt_root / "QCFSActQ" / "sweep-results" / f"{sweep_result_stem('QCFSActQ', arch, L, seed)}.pth"
+    f_if = ckpt_root / "QCFS" / "sweep-results" / (results_tag or "") / f"{sweep_result_stem('QCFS', arch, L, seed)}.pth"
+    f_mt = ckpt_root / "QCFSActQ" / "sweep-results" / (results_tag or "") / f"{sweep_result_stem('QCFSActQ', arch, L, seed)}.pth"
     m_if.load_state_dict(_load(f_if))
     m_mt.load_state_dict(_load(f_mt))
     staged = build_qcfs_equiv_model(arch, "if", L=L, num_classes=10, thresh=8.0)
@@ -221,6 +221,7 @@ def main(argv=None):
     ap.add_argument("--batch-size", type=int, default=300)
     ap.add_argument("--ckpt-root", default=str(REPO_ROOT), help="folder holding QCFS/ and QCFSActQ/ sweep-results")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--results-tag", default=None, help="subfolder of sweep-results/ holding the checkpoints")
     a = ap.parse_args(argv)
 
     sys.path.insert(0, str(REPO_ROOT / "common"))
@@ -236,7 +237,7 @@ def main(argv=None):
                 g = torch.Generator().manual_seed(seed)
                 train, test = get_sweep_cifar10_loaders(a.batch_size, 0, g)
                 if a.mode == "checkpoints":
-                    r = checkpoint_audit(arch, L, seed, test, device, Path(a.ckpt_root))
+                    r = checkpoint_audit(arch, L, seed, test, device, Path(a.ckpt_root), a.results_tag)
                     print(f"{arch} L={L} seed={seed}: param {r['max_abs_param_diff']:.3e}  logit {r['max_abs_logit_diff']:.3e}"
                           f"  argmax {r['argmax_agreement']:.6f}  grads {max(r['gradients'].values()):.3e}", flush=True)
                 else:
