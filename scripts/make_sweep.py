@@ -23,11 +23,17 @@ repository root:
 
   bash sweeps/<name>/submit_all.sh
 
+  # the ReLU float anchors of the Speck networks at the software comparison's settings, three seeds per job
+  python scripts/make_sweep.py --stage float --methods QCFS --archs vgg9fc_speck,vgg16_speck \
+      --seeds 42,43,44 --group-size 3 --anchor-dir results/anchors300 --name anchors300
+
   # the QAT stage of the Speck networks (scripts/train_speck.py) from the float anchors, three seeds per job
   python scripts/make_sweep.py --stage qat --methods QCFS --archs vgg9fc_speck,vgg16_speck \
       --Ls 2,4,8,16,32 --seeds 42,43,44 --group-size 3 --name matrix
 
-With --stage identity (the default) each arm runs {QCFS,QCFSActQ}/sweep_seeds.py for one seed; with --stage qat
+With --stage identity (the default) each arm runs {QCFS,QCFSActQ}/sweep_seeds.py for one seed; with --stage float
+each arm trains the anchor <anchor-dir>/<arch>_if_L<anchor-L>_k4_s<seed>_float_bnref_relu.pth (skipped if present,
+the method and --Ls ignored; one arm per arch and seed); with --stage qat
 each arm runs scripts/train_speck.py --stage qat from <anchor-dir>/<arch>_if_L15_k4_s<seed>_float_bnref_relu.pth
 (the anchor decides the normalization and the activation) and writes <out-dir>/<arch>_<mode>_L<L>_..._qat_*.json;
 an arm whose result JSON exists is skipped. The runner skips
@@ -187,6 +193,36 @@ else
 fi
 """
 
+ARM_FLOAT = """
+# ---------------------------------------------------------------- arm {index}/{total}
+OUTP="{anchor_dir}/{arch}_if_L{anchor_L}_k{k}_s{seed}_float_bnref_relu.pth"
+if [[ -f "$OUTP" ]]; then
+    echo "[skip] {tag}: $OUTP exists"; DONE+=("{tag}")
+else
+    echo "[run] {tag} at $(date '+%F %T')"
+    mkdir -p "{anchor_dir}"
+    if "$ENV_PY" -u scripts/train_speck.py \\
+        --arch={arch} \\
+        --mode=if \\
+        --L={anchor_L} \\
+        --k={k} \\
+        --seed={seed} \\
+        --stage=float \\
+        --act=relu \\
+        --norm=bn \\
+        --epochs={epochs} \\
+        --batch-size={batch_size} \\
+        --lr={lr} \\
+        --wd={wd} \\
+        --workers={workers} \\
+        --out-dir="{anchor_dir}"{optional} && [[ -f "$OUTP" ]]; then
+        DONE+=("{tag}")
+    else
+        echo "[FAIL] {tag}"; FAILED+=("{tag}")
+    fi
+fi
+"""
+
 FOOTER = """
 # ------------------------------------------------------------------- summary
 echo
@@ -212,7 +248,12 @@ def render_job(arms, *, job_name, time, mem, cpus, env, epochs, batch_size, lr, 
         n=len(arms), arm_list="\n".join(f"#   {i}. {a.tag}" for i, a in enumerate(arms, 1)),
         job_name=job_name, time=time, mem=mem, cpus=cpus, env=env, **CLUSTER)
     for i, a in enumerate(arms, 1):
-        if stage == "qat":
+        if stage == "float":
+            text += ARM_FLOAT.format(index=i, total=len(arms), tag=a.tag, arch=a.arch, seed=a.seed, epochs=epochs,
+                                     batch_size=batch_size, lr=lr, wd=wd, workers=workers,
+                                     optional=optional.replace("\n    ", "\n        "),
+                                     **{k: qat[k] for k in ("anchor_dir", "anchor_L", "k")})
+        elif stage == "qat":
             text += ARM_QAT.format(index=i, total=len(arms), tag=a.tag, mode=QAT_MODE[a.method], arch=a.arch,
                                    seed=a.seed, L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd,
                                    workers=workers, optional=optional.replace("\n    ", "\n        "), **qat)
@@ -239,8 +280,9 @@ def _csv(s: str) -> list[str]:
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--stage", choices=("identity", "qat"), default="identity",
-                   help="identity: {QCFS,QCFSActQ}/sweep_seeds.py; qat: scripts/train_speck.py --stage qat from anchors")
+    p.add_argument("--stage", choices=("identity", "float", "qat"), default="identity",
+                   help="identity: {QCFS,QCFSActQ}/sweep_seeds.py; float: the ReLU float anchors of the Speck "
+                        "networks (scripts/train_speck.py --stage float); qat: --stage qat from the anchors")
     p.add_argument("--anchor-dir", default="results/anchors", help="qat: folder of the float anchors")
     p.add_argument("--anchor-L", type=int, default=15, help="qat: the L in the anchors' file names")
     p.add_argument("--k", type=int, default=4, help="qat: pixel bits")
@@ -279,7 +321,7 @@ def parse_args(argv=None):
     if a.stage == "qat":                         # the QAT recipe's defaults unless given explicitly
         given = set(argv if argv is not None else __import__("sys").argv[1:])
         if not any(x.startswith("--epochs") for x in given): a.epochs = 20
-        if not any(x.startswith("--batch-size") for x in given): a.batch_size = 128
+        if not any(x.startswith("--batch-size") for x in given): a.batch_size = 300
         if not any(x.startswith("--lr") for x in given): a.lr = 0.01
     return a
 
@@ -287,8 +329,8 @@ def parse_args(argv=None):
 def write_sweep(argv=None) -> list[Path]:
     a = parse_args(argv)
     try:
-        arms = expand_arms(_csv(a.methods), _csv(a.archs), [int(x) for x in _csv(a.Ls)],
-                           [int(x) for x in _csv(a.seeds)])
+        Ls = [a.anchor_L] if a.stage == "float" else [int(x) for x in _csv(a.Ls)]     # an anchor has no L of its own
+        arms = expand_arms(_csv(a.methods), _csv(a.archs), Ls, [int(x) for x in _csv(a.seeds)])
     except ValueError as e:
         raise SystemExit(f"[make_sweep] {e}")
     out = Path(a.out) if a.out else ROOT / "sweeps" / a.name

@@ -93,7 +93,7 @@ def build_qcfs_equiv_model(
         Ignored for ``mode="if"``.  Enable via ``--round`` in sweep_seeds.py.
     k, theta_ints, dropout, norm
         Speck networks only: pixel bit width, one even integer threshold per layer, dropout after the hidden
-        activations (default 0 for VGG-8, 0.1 for VGG-16), and the float-stage scale-only batch norm.
+        activations (default 0), and the float-stage scale-only batch norm.
     """
     _ensure_qcfs_path()
     if arch in SPECK_ARCHS:

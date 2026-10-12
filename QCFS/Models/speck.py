@@ -504,8 +504,13 @@ def vgg9cv_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thre
                   "vgg9cv_speck")
 
 
-def vgg16_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.1, norm=False):
-    """VGG-16 for Specksim: the thirteen 3x3 convolutions at torchvision widths with average pooling, and one
-    classifier layer on the 1x1 map, no batch norm, no biases."""
-    return _named(SpeckVGG(VGG16_CFG, [], num_classes, L, k, theta_ints, dropout, make_act, thresh, norm),
+VGG16_HIDDEN = [4096, 4096]
+
+
+def vgg16_speck(num_classes=10, L=15, k=4, theta_ints=None, make_act=None, thresh=8.0, dropout=0.0, norm=False):
+    """VGG-16 for Specksim, the network of the software comparison (torchvision vgg16_bn with the CIFAR head): the
+    thirteen 3x3 convolutions at torchvision widths and the 512-4096-4096-10 classifier as convolutions on the 1x1
+    map, sixteen weight layers, no dropout. The one forced change is average pooling (sum pooling of events) in
+    place of max pooling."""
+    return _named(SpeckVGG(VGG16_CFG, VGG16_HIDDEN, num_classes, L, k, theta_ints, dropout, make_act, thresh, norm),
                   "vgg16_speck")

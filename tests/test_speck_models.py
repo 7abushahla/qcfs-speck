@@ -65,7 +65,7 @@ def _net(arch, mode="if", L=15, k=4):
 
 
 def test_shapes_specs_and_constraints():
-    for arch, nconv, hidden in (("vgg8_speck", 8, True), ("vgg16_speck", 14, False), ("vgg8t_speck", 8, True),
+    for arch, nconv, hidden in (("vgg8_speck", 8, True), ("vgg16_speck", 16, True), ("vgg8t_speck", 8, True),
                                 ("vgg9fc_speck", 9, True), ("vgg9cv_speck", 9, True)):
         for mode in ("if", "matched"):
             net = _net(arch, mode)
