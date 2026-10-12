@@ -412,8 +412,12 @@ class SpeckVGG(nn.Module):
             # the slot after every convolution holds ScaleNorm2d (float stage) or Identity (folded / deployable),
             # so the state-dict keys of both forms coincide apart from the norm's own entries
             # norm: False -> Identity, True or "scale" -> ScaleNorm2d (bias-free ablation), "bn" -> ordinary
-            # BatchNorm2d whose shift folds into the layer's bias, delivered on the chip as a bias frame
-            if norm == "bn":
+            # BatchNorm2d whose shift folds into the layer's bias, delivered on the chip as a bias frame. As in the
+            # software VGG-16 (torchvision vgg16_bn), only the convolutions are normalized: a classifier layer keeps
+            # an Identity slot and trains its own bias_f, the linear layer's bias. "bn_all" normalizes every layer,
+            # the form of the anchors trained before 12 October (night), kept only to load them.
+            classifier = name.startswith("fc")
+            if norm == "bn_all" or (norm == "bn" and not classifier):
                 slot = nn.BatchNorm2d(cout)
             elif norm in (True, "scale"):
                 slot = ScaleNorm2d(cout)

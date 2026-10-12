@@ -284,7 +284,7 @@ def parse_args(argv=None):
     p.add_argument("--stage", choices=("identity", "float", "qat"), default="identity",
                    help="identity: {QCFS,QCFSActQ}/sweep_seeds.py; float: the ReLU float anchors of the Speck "
                         "networks (scripts/train_speck.py --stage float); qat: --stage qat from the anchors")
-    p.add_argument("--anchor-dir", default="results/anchors300", help="float/qat: folder of the float anchors (300 epochs, batch 300)")
+    p.add_argument("--anchor-dir", default="results/anchors300-bias-head", help="float/qat: folder of the float anchors (300 epochs, batch 300, batch norm after the convolutions, plain bias on the classifier as in the software VGG-16)")
     p.add_argument("--anchor-L", type=int, default=15, help="qat: the L in the anchors' file names")
     p.add_argument("--k", type=int, default=4, help="qat: pixel bits")
     p.add_argument("--Ks", default=None, help="float stage: comma list of pixel bits, one arm per k (0 = float input)")

@@ -143,3 +143,21 @@ def test_qat_refuses_an_anchor_of_another_k():
         except SystemExit:
             return
         raise AssertionError("a k = 0 anchor was accepted for --k 4")
+
+
+def test_deployment_head_matches_part_a():
+    """The deployment networks normalize like the software VGG-16: batch norm after every convolution, a plain
+    bias and no batch norm on the classifier layers (Part A's linear layers)."""
+    from Models.speck import TiedQATConv2d
+    part_a = build_qcfs_equiv_model("vgg16", "if", L=15)
+    n_bn_a = sum(isinstance(m, nn.BatchNorm2d) for m in part_a.modules())
+    n_lin_bias = sum(isinstance(m, nn.Linear) and m.bias is not None for m in part_a.modules())
+    for arch, n_conv, n_fc in (("vgg16_speck", 13, 3), ("vgg9fc_speck", 6, 3)):
+        net = build_qcfs_equiv_model(arch, "if", L=15, k=4, norm="bn")
+        body = list(net.body)
+        convs = [i for i, m in enumerate(body) if isinstance(m, TiedQATConv2d)]
+        slots = [body[i + 1] for i in convs]
+        assert sum(isinstance(s, nn.BatchNorm2d) for s in slots) == n_conv, arch
+        assert all(isinstance(s, nn.Identity) for s in slots[n_conv:]) and len(slots) - n_conv == n_fc, arch
+        assert all(isinstance(body[i], TiedQATConv2d) and body[i].bias_f.requires_grad for i in convs[n_conv:]), arch
+    assert n_bn_a == 13 and n_lin_bias == 3

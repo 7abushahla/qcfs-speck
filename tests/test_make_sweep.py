@@ -116,12 +116,12 @@ def test_float_stage_k_list():
         assert text.count("--stage=float") == 4
 
 
-def test_qat_default_anchor_dir_is_anchors300():
+def test_qat_default_anchor_dir_is_the_bias_head_folder():
     with tempfile.TemporaryDirectory() as d:
         paths = write_sweep(["--stage", "qat", "--methods", "QCFS", "--archs", "vgg9fc_speck", "--Ls", "2",
                              "--seeds", "42", "--out", d])
         text = paths[0].read_text()
-        assert 'INIT="results/anchors300/vgg9fc_speck_if_L15_k4_s42_float_bnref_relu.pth"' in text
+        assert 'INIT="results/anchors300-bias-head/vgg9fc_speck_if_L15_k4_s42_float_bnref_relu.pth"' in text
 
 
 if __name__ == "__main__":
