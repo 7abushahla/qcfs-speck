@@ -17,7 +17,7 @@ LS="${LS:-$L}"                       # several rungs in one call: LS="2 4 8 16 3
 INIT_L="${INIT_L:-$L}"               # the anchor's L (a ReLU anchor serves every L: INIT_L=15 L=255)
 CAL_N="${CAL_N:-1000}"
 WORKERS="${WORKERS:-4}"
-THETA_FROM="${THETA_FROM:-range}"
+THETA_FROM="${THETA_FROM:-weights}"        # the recipe since 9 October (no cap); range = the former capped rule
 ANCHOR="${ANCHOR:-scale}"                 # scale (bias-free anchor, no suffix) or bnref (batch-norm anchor, _bnref)
 OUT="${OUT:-results/train}"               # where the QAT outputs go; the anchors are always read from results/train
 SFX=""; [[ $ANCHOR == bnref ]] && SFX="_bnref"

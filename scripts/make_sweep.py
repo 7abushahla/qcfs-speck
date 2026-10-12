@@ -23,7 +23,14 @@ repository root:
 
   bash sweeps/<name>/submit_all.sh
 
-Each arm runs {QCFS,QCFSActQ}/sweep_seeds.py for one seed. The runner skips
+  # the QAT stage of the Speck networks (scripts/train_speck.py) from the float anchors, three seeds per job
+  python scripts/make_sweep.py --stage qat --methods QCFS --archs vgg9fc_speck,vgg16_speck \
+      --Ls 2,4,8,16,32 --seeds 42,43,44 --group-size 3 --name matrix
+
+With --stage identity (the default) each arm runs {QCFS,QCFSActQ}/sweep_seeds.py for one seed; with --stage qat
+each arm runs scripts/train_speck.py --stage qat from <anchor-dir>/<arch>_if_L15_k4_s<seed>_float_bnref_relu.pth
+(the anchor decides the normalization and the activation) and writes <out-dir>/<arch>_<mode>_L<L>_..._qat_*.json;
+an arm whose result JSON exists is skipped. The runner skips
 a seed whose result JSON already exists, so a job resubmitted after a crash or
 a walltime kill repeats only the unfinished arms. A failing arm does not abort
 the arms after it; the job reports every arm and exits nonzero if any failed.
@@ -38,6 +45,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 METHODS = ("QCFS", "QCFSActQ")
+QAT_MODE = dict(QCFS="if", QCFSActQ="matched")      # train_speck.py --mode
 CLUSTER = dict(account="acc-mialhajri", partition="gpu", conda_sh="/opt/miniconda/etc/profile.d/conda.sh")
 
 
@@ -146,6 +154,39 @@ else
 fi
 """
 
+ARM_QAT = """
+# ---------------------------------------------------------------- arm {index}/{total}
+INIT="{anchor_dir}/{arch}_if_L{anchor_L}_k{k}_s{seed}_float_bnref_relu.pth"
+OUTJ="{out_dir}/{arch}_{mode}_L{L}_k{k}_s{seed}_qat_bnref_relu.json"
+if [[ -f "$OUTJ" ]]; then
+    echo "[skip] {tag}: $OUTJ exists"; DONE+=("{tag}")
+elif [[ ! -f "$INIT" ]]; then
+    echo "[FAIL] {tag}: anchor $INIT missing"; FAILED+=("{tag}")
+else
+    echo "[run] {tag} at $(date '+%F %T')"
+    mkdir -p "{out_dir}"
+    if "$ENV_PY" -u scripts/train_speck.py \\
+        --arch={arch} \\
+        --mode={mode} \\
+        --L={L} \\
+        --k={k} \\
+        --seed={seed} \\
+        --stage=qat \\
+        --init-from="$INIT" \\
+        --epochs={epochs} \\
+        --batch-size={batch_size} \\
+        --lr={lr} \\
+        --wd={wd} \\
+        --workers={workers} \\
+        --theta-from={theta_from} \\
+        --out-dir="{out_dir}"{optional} && [[ -f "$OUTJ" ]]; then
+        DONE+=("{tag}")
+    else
+        echo "[FAIL] {tag}"; FAILED+=("{tag}")
+    fi
+fi
+"""
+
 FOOTER = """
 # ------------------------------------------------------------------- summary
 echo
@@ -159,11 +200,11 @@ echo "Done."
 
 
 def render_job(arms, *, job_name, time, mem, cpus, env, epochs, batch_size, lr, wd, workers, det,
-               results_tag, extra) -> str:
+               results_tag, extra, stage="identity", qat=None) -> str:
     optional = ""
     if det:
         optional += " \\\n    --det"
-    if results_tag:
+    if results_tag and stage == "identity":
         optional += f" \\\n    --results-tag={results_tag}"
     if extra:
         optional += f" \\\n    {extra}"
@@ -171,9 +212,14 @@ def render_job(arms, *, job_name, time, mem, cpus, env, epochs, batch_size, lr, 
         n=len(arms), arm_list="\n".join(f"#   {i}. {a.tag}" for i, a in enumerate(arms, 1)),
         job_name=job_name, time=time, mem=mem, cpus=cpus, env=env, **CLUSTER)
     for i, a in enumerate(arms, 1):
-        text += ARM.format(index=i, total=len(arms), tag=a.tag, method=a.method, arch=a.arch, seed=a.seed,
-                           L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd, workers=workers,
-                           optional=optional)
+        if stage == "qat":
+            text += ARM_QAT.format(index=i, total=len(arms), tag=a.tag, mode=QAT_MODE[a.method], arch=a.arch,
+                                   seed=a.seed, L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd,
+                                   workers=workers, optional=optional.replace("\n    ", "\n        "), **qat)
+        else:
+            text += ARM.format(index=i, total=len(arms), tag=a.tag, method=a.method, arch=a.arch, seed=a.seed,
+                               L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd, workers=workers,
+                               optional=optional)
     return text + FOOTER
 
 
@@ -193,6 +239,13 @@ def _csv(s: str) -> list[str]:
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--stage", choices=("identity", "qat"), default="identity",
+                   help="identity: {QCFS,QCFSActQ}/sweep_seeds.py; qat: scripts/train_speck.py --stage qat from anchors")
+    p.add_argument("--anchor-dir", default="results/anchors", help="qat: folder of the float anchors")
+    p.add_argument("--anchor-L", type=int, default=15, help="qat: the L in the anchors' file names")
+    p.add_argument("--k", type=int, default=4, help="qat: pixel bits")
+    p.add_argument("--theta-from", default="weights", help="qat: train_speck.py --theta-from (the recipe: weights)")
+    p.add_argument("--out-dir", default="results/matrix", help="qat: where the result JSON and .pth go")
     p.add_argument("--methods", default="QCFS,QCFSActQ", help=f"comma list from {METHODS}")
     p.add_argument("--archs", default="vgg16", help="comma list, each passed to sweep_seeds.py --arch")
     p.add_argument("--Ls", default="3,15,255", help="comma list of quantization levels")
@@ -223,6 +276,11 @@ def parse_args(argv=None):
         p.error("--group-size must be at least 1")
     if a.workers is None:
         a.workers = 0 if a.det else 4
+    if a.stage == "qat":                         # the QAT recipe's defaults unless given explicitly
+        given = set(argv if argv is not None else __import__("sys").argv[1:])
+        if not any(x.startswith("--epochs") for x in given): a.epochs = 20
+        if not any(x.startswith("--batch-size") for x in given): a.batch_size = 128
+        if not any(x.startswith("--lr") for x in given): a.lr = 0.01
     return a
 
 
@@ -243,7 +301,9 @@ def write_sweep(argv=None) -> list[Path]:
         path = out / f"{stem}.sh"
         path.write_text(render_job(job, job_name=job_name, time=a.time, mem=a.mem, cpus=a.cpus, env=a.env,
                                    epochs=a.epochs, batch_size=a.batch_size, lr=a.lr, wd=a.wd,
-                                   workers=a.workers, det=a.det, results_tag=a.results_tag, extra=a.extra))
+                                   workers=a.workers, det=a.det, results_tag=a.results_tag, extra=a.extra,
+                                   stage=a.stage, qat=dict(anchor_dir=a.anchor_dir, anchor_L=a.anchor_L, k=a.k,
+                                                           theta_from=a.theta_from, out_dir=a.out_dir)))
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         paths.append(path)
     try:

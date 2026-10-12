@@ -72,13 +72,12 @@ def parse(argv=None):
                          "ai8x default). Lower values clip the top weights and were found harmful (handoff, Section 4)")
     ap.add_argument("--fixed-theta", action="store_true",
                     help="qat: choose theta_int once at the switch instead of at every forward pass (ai8x adapts)")
-    ap.add_argument("--theta-from", choices=("range", "weights", "budget"), default="range",
-                    help="qat: range = theta_int from the weight range (quantile 1.0, integers filling int8), then "
-                         "capped per layer so that the calibrated membrane states fit the 16-bit range, the one "
-                         "condition under threshold scheduling (the recipe); weights = the weight range alone, no cap "
-                         "(states may exceed int16; the ANN numbers are unaffected, the chip cannot run them); "
-                         "budget = the former 127-offset rule, kept as the record of why the offset scheme cannot "
-                         "host a trained network")
+    ap.add_argument("--theta-from", choices=("range", "weights", "budget"), default="weights",
+                    help="qat: weights = theta_int from the weight range (quantile 1.0, integers filling int8), no "
+                         "cap (the recipe since 9 October: the chip saturates rather than wraps, and with its rules in "
+                         "the reference the accuracy is unchanged, handoff Section 13); range = the same, then capped "
+                         "per layer so the calibrated states fit int16 (the former recipe); budget = the former "
+                         "127-offset rule, kept as the record of why the offset scheme cannot host a trained network")
     ap.add_argument("--cal-n", type=int, default=1000, help="qat: calibration images from cal1000 for the budget rule")
     ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")
     ap.add_argument("--loss-on", choices=("pre", "out"), default="pre",
