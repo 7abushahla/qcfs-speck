@@ -72,7 +72,7 @@ if "$ENV_PY" -u QCFSActQ/sweep_seeds.py \
     --batch-size=300 \
     --lr=0.1 \
     --wd=0.0005 \
-    --workers=4 \
+    --workers=0 \
     --dev="${CUDA_VISIBLE_DEVICES:-0}" \
     --results-tag=partA-nodet; then
     DONE+=("QCFSActQ-resnet18-L255-s46")
@@ -90,7 +90,7 @@ if "$ENV_PY" -u QCFSActQ/sweep_seeds.py \
     --batch-size=300 \
     --lr=0.1 \
     --wd=0.0005 \
-    --workers=4 \
+    --workers=0 \
     --dev="${CUDA_VISIBLE_DEVICES:-0}" \
     --results-tag=partA-nodet; then
     DONE+=("QCFSActQ-resnet18-L255-s47")
@@ -108,7 +108,7 @@ if "$ENV_PY" -u QCFSActQ/sweep_seeds.py \
     --batch-size=300 \
     --lr=0.1 \
     --wd=0.0005 \
-    --workers=4 \
+    --workers=0 \
     --dev="${CUDA_VISIBLE_DEVICES:-0}" \
     --results-tag=partA-nodet; then
     DONE+=("QCFSActQ-resnet18-L255-s48")
@@ -126,7 +126,7 @@ if "$ENV_PY" -u QCFSActQ/sweep_seeds.py \
     --batch-size=300 \
     --lr=0.1 \
     --wd=0.0005 \
-    --workers=4 \
+    --workers=0 \
     --dev="${CUDA_VISIBLE_DEVICES:-0}" \
     --results-tag=partA-nodet; then
     DONE+=("QCFSActQ-resnet18-L255-s49")
