@@ -105,13 +105,6 @@ def test_results_tag_validated():
             raise AssertionError("invalid results tag accepted")
 
 
-if __name__ == "__main__":
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            fn()
-            print(f"PASS {name}")
-
-
 def test_float_stage_k_list():
     with tempfile.TemporaryDirectory() as d:
         paths = write_sweep(["--stage", "float", "--methods", "QCFS", "--archs", "vgg9fc_speck", "--seeds", "42",
@@ -121,3 +114,18 @@ def test_float_stage_k_list():
             assert f"vgg9fc_speck_if_L15_k{k}_s42_float_bnref_relu.pth" in text, k
             assert f"--k={k} " in text, k
         assert text.count("--stage=float") == 4
+
+
+def test_qat_default_anchor_dir_is_anchors300():
+    with tempfile.TemporaryDirectory() as d:
+        paths = write_sweep(["--stage", "qat", "--methods", "QCFS", "--archs", "vgg9fc_speck", "--Ls", "2",
+                             "--seeds", "42", "--out", d])
+        text = paths[0].read_text()
+        assert 'INIT="results/anchors300/vgg9fc_speck_if_L15_k4_s42_float_bnref_relu.pth"' in text
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            print(f"PASS {name}")

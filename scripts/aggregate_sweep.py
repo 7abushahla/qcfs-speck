@@ -69,6 +69,8 @@ def load_results(
         if not rdir.exists():
             continue
         for f in sorted(rdir.glob("*.json")):
+            if f.name.endswith("_completion.json"):     # scripts/completion_eval.py records, not runs
+                continue
             with open(f) as fh:
                 r = json.load(fh)
             if filter_L is not None and r["L"] != filter_L:
@@ -168,6 +170,8 @@ def report_header_lines(
 
 def print_table(results: dict, out=sys.stdout):
     """Print a publication-style table with mean±std."""
+    # the horizons present in the records (Part A: 2, 3, 15, 255; older sweeps: their own list)
+    t_values = sorted({int(T) for runs in results.values() for r in runs for T in r.get("snn_acc", {})}) or T_VALUES
     if not results:
         print("No results found.", file=out)
         return
@@ -184,7 +188,7 @@ def print_table(results: dict, out=sys.stdout):
         ann_mean, ann_std = ann_vals.mean(), ann_vals.std()
 
         snn_data = {}
-        for T in T_VALUES:
+        for T in t_values:
             vals = np.array([r["snn_acc"][str(T)] for r in runs if str(T) in r["snn_acc"]])
             if len(vals) > 0:
                 snn_data[T] = (vals.mean(), vals.std())
@@ -221,11 +225,11 @@ def print_table(results: dict, out=sys.stdout):
             print("  Training time (wall):  —  (no train_time_s in JSON)", file=out)
 
         # ── SNN table ───────────────────────────────────────────────────
-        t_header = "  ".join(f"T={T:>2}" for T in T_VALUES if T in snn_data)
+        t_header = "  ".join(f"T={T:>2}" for T in t_values if T in snn_data)
         print(f"\n  {t_header}", file=out)
         t_vals = "  ".join(
             f"{fmt(snn_data[T][0], snn_data[T][1]):>5}"
-            for T in T_VALUES if T in snn_data
+            for T in t_values if T in snn_data
         )
         print(f"  {t_vals}", file=out)
 
@@ -241,7 +245,7 @@ def print_table(results: dict, out=sys.stdout):
 
         # Column headers
         cols = ["Method", "Arch", "L", "n", "ANN (FP32)", "Train (h)"]
-        for T in T_VALUES:
+        for T in t_values:
             cols.append(f"T={T}")
         header = " | ".join(f"{c:>12}" for c in cols)
         print(f"\n{header}", file=out)
@@ -269,7 +273,7 @@ def print_table(results: dict, out=sys.stdout):
                         train_cell,
                     ]
 
-                    for T in T_VALUES:
+                    for T in t_values:
                         vals = np.array([r["snn_acc"][str(T)] for r in runs
                                          if str(T) in r["snn_acc"]])
                         if len(vals) > 0:
@@ -293,7 +297,7 @@ def print_table(results: dict, out=sys.stdout):
         for r in sorted(runs, key=lambda x: x["seed"]):
             snn_str = "  ".join(
                 f"T={T}:{r['snn_acc'].get(str(T), 0):.2f}"
-                for T in T_VALUES if str(T) in r["snn_acc"]
+                for T in t_values if str(T) in r["snn_acc"]
             )
             ts = r.get("train_time_s")
             train_part = (

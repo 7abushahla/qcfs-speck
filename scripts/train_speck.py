@@ -97,6 +97,9 @@ def parse(argv=None):
         ap.error("--k 0 (float input) is a float-stage reference only; the QAT stage needs k >= 1")
     if a.stage == "qat":
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
+        k_anchor = ck.get("state_dict", {}).get("pixel_bits")
+        if k_anchor is not None and int(k_anchor) != a.k:     # anchors of every k share results/anchors300
+            ap.error(f"--init-from was trained at k = {int(k_anchor)}, but --k is {a.k}")
         a.norm = ck.get("record", {}).get("args", {}).get("norm", "scale")       # the anchor decides the slot type
     if a.stage == "qat":
         a.act = ck.get("record", {}).get("args", {}).get("act", "qcfs")     # the anchor decides the switch
