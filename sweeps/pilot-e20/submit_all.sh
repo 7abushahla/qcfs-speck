@@ -5,4 +5,4 @@ set -u
 [[ -f QCFS/sweep_seeds.py && -d common ]] || {
     echo "[FATAL] not at the repo root: $PWD"; echo "        run  bash sweeps/pilot-e20/submit_all.sh  from the repo root"; exit 1; }
 mkdir -p logs/slurm
-jid=$(sbatch --parsable "sweeps/pilot-e20/j01-4arms-QCFS-vgg9fc_speck-L2-s42.sh") && echo "sweeps/pilot-e20/j01-4arms-QCFS-vgg9fc_speck-L2-s42.sh -> job $jid"
+jid=$(sbatch --parsable "sweeps/pilot-e20/j01-4arms-QCFS-vgg16_speck-L2-s42.sh") && echo "sweeps/pilot-e20/j01-4arms-QCFS-vgg16_speck-L2-s42.sh -> job $jid"
