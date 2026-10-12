@@ -60,3 +60,25 @@ def test_float_input_anchor_k0():
     net = build_qcfs_equiv_model("vgg9fc_speck", "if", L=15, num_classes=10, k=0)
     assert net.layer_specs()[0]["max_int"] == 127 and int(net.pixel_bits) == 0
     assert net(torch.randn(2, 3, 32, 32)).shape == (2, 10)
+
+
+def test_completion_counts_follow_the_deployment_rule():
+    """Every site's count is the deployment completion target of Speck/deploy/reference.represented_counts,
+    c = clip(floor(T z / theta + 1/2), 0, T) with z the site's input (the bias inside z, so the window carries T b
+    before the checks, as Runner._run_completion delivers it on Specksim and the chip)."""
+    from completion_sj import completion_eval
+    from qcfs_snn_pipeline import canonical_snn_from_if_model
+    from sj_compat import ScaledNeuronSJ
+    dev = torch.device("cpu")
+    T = 4
+    m_if = build_qcfs_equiv_model("vgg16", "if", L=T, num_classes=10).eval()
+    snn = canonical_snn_from_if_model(m_if, dev, arch="vgg16")
+    seen = []
+    for s in (m for m in snn.modules() if isinstance(m, ScaledNeuronSJ)):
+        s.register_forward_hook(lambda m, i, o: seen.append((i[0].detach(), o.detach(), m.scale)))
+    completion_eval(snn, m_if, [(torch.rand(4, 3, 32, 32), torch.zeros(4, dtype=torch.long))], T=T, device=dev)
+    assert seen
+    for z, out, scale in seen:
+        expect = torch.clamp(torch.floor(T * z / scale + 0.5), 0, T)
+        got = torch.round(out * T / scale)
+        assert torch.equal(got, expect), float((got - expect).abs().max())

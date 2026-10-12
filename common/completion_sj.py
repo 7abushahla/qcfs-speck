@@ -1,10 +1,17 @@
 """Layerwise completion at horizon T on the SpikingJelly model of Part A, the same model eval_snn_sj runs.
 
-Each ScaledNeuronSJ site, in network order, receives its constant input z for T steps with the threshold raised
-(nothing fires, the whole window accumulates on the half-threshold warm-up), then T zero inputs at the scaled
-threshold 1, the checks, each emitting at most one spike with subtractive reset (IFNode, v_reset=None). The
-site's output is scale * count / T. Corollary 1 says this equals the QCFS activation at T = L; the evaluator
-measures it against the IF model in ANN mode (ANN_q).
+The schedule is the deployment's (Speck/run/runner.Runner._run_completion, on Specksim and the chip), site by site
+in network order on ScaledNeuronSJ (SpikingJelly IFNode, v_reset=None, subtractive reset):
+  data phase   threshold raised, state at half the threshold; one delivery of the whole window's charge T z, where
+               z = W x + b is the site's input from the upstream's decoded window output, so the window carries the
+               upstream's counts and the bias T times before any check (on the device: every routed spike of the
+               window and T copies of every bias frame)
+  check phases threshold lowered to the scaled threshold 1; T zero inputs, each one test with at most one spike
+               (on the device: T zero-weight lattice frames)
+The count is clip(floor(T z / theta + 1/2), 0, T), the target of Speck/deploy/reference.represented_counts, and the
+site's output scale * count / T feeds the next site. Corollary 1 says this equals the QCFS activation at T = L; the
+evaluator measures it against the IF model in ANN mode (ANN_q). Part A is the float conversion model, so the
+device's 16-bit saturation has no counterpart here.
 """
 from __future__ import annotations
 
@@ -29,9 +36,8 @@ def _completion_forward(site: ScaledNeuronSJ, T: int):
         z = x / site.scale
         n.reset()
         n.v_threshold = RAISED
-        n(torch.ones_like(z) * 0.5)                  # warm-up to half the threshold, as in the ordinary run
-        for _ in range(T):                           # accumulate the window, threshold raised
-            n(z)
+        n(torch.ones_like(z) * 0.5)                  # the state starts at half the threshold, as in the ordinary run
+        n(T * z)                                     # data phase: the whole window's charge, bias included, no firing
         n.v_threshold = 1.0
         c = torch.zeros_like(z)
         for _ in range(T):                           # T checks: zero input, one test each
