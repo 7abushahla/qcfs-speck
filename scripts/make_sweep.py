@@ -61,10 +61,11 @@ class Arm:
     arch: str
     L: int
     seed: int
+    k: int = 4                      # float stage: pixel bits of the anchor (0 = normalized float input)
 
     @property
     def tag(self) -> str:
-        return f"{self.method}-{self.arch}-L{self.L}-s{self.seed}"
+        return f"{self.method}-{self.arch}-L{self.L}-s{self.seed}" + (f"-k{self.k}" if self.k != 4 else "")
 
 
 def expand_arms(methods, archs, Ls, seeds) -> list[Arm]:
@@ -252,7 +253,7 @@ def render_job(arms, *, job_name, time, mem, cpus, env, epochs, batch_size, lr, 
             text += ARM_FLOAT.format(index=i, total=len(arms), tag=a.tag, arch=a.arch, seed=a.seed, epochs=epochs,
                                      batch_size=batch_size, lr=lr, wd=wd, workers=workers,
                                      optional=optional.replace("\n    ", "\n        "),
-                                     **{k: qat[k] for k in ("anchor_dir", "anchor_L", "k")})
+                                     k=a.k, **{n: qat[n] for n in ("anchor_dir", "anchor_L")})
         elif stage == "qat":
             text += ARM_QAT.format(index=i, total=len(arms), tag=a.tag, mode=QAT_MODE[a.method], arch=a.arch,
                                    seed=a.seed, L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd,
@@ -286,6 +287,7 @@ def parse_args(argv=None):
     p.add_argument("--anchor-dir", default="results/anchors", help="qat: folder of the float anchors")
     p.add_argument("--anchor-L", type=int, default=15, help="qat: the L in the anchors' file names")
     p.add_argument("--k", type=int, default=4, help="qat: pixel bits")
+    p.add_argument("--Ks", default=None, help="float stage: comma list of pixel bits, one arm per k (0 = float input)")
     p.add_argument("--theta-from", default="weights", help="qat: train_speck.py --theta-from (the recipe: weights)")
     p.add_argument("--out-dir", default="results/matrix", help="qat: where the result JSON and .pth go")
     p.add_argument("--methods", default="QCFS,QCFSActQ", help=f"comma list from {METHODS}")
@@ -331,6 +333,9 @@ def write_sweep(argv=None) -> list[Path]:
     try:
         Ls = [a.anchor_L] if a.stage == "float" else [int(x) for x in _csv(a.Ls)]     # an anchor has no L of its own
         arms = expand_arms(_csv(a.methods), _csv(a.archs), Ls, [int(x) for x in _csv(a.seeds)])
+        if a.stage == "float":                  # one anchor per k; without --Ks, the single --k
+            Ks = [int(k) for k in _csv(a.Ks)] if a.Ks else [a.k]
+            arms = [Arm(x.method, x.arch, x.L, x.seed, k) for x in arms for k in Ks]
     except ValueError as e:
         raise SystemExit(f"[make_sweep] {e}")
     out = Path(a.out) if a.out else ROOT / "sweeps" / a.name

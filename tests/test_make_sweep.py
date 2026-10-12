@@ -110,3 +110,14 @@ if __name__ == "__main__":
         if name.startswith("test_") and callable(fn):
             fn()
             print(f"PASS {name}")
+
+
+def test_float_stage_k_list():
+    with tempfile.TemporaryDirectory() as d:
+        paths = write_sweep(["--stage", "float", "--methods", "QCFS", "--archs", "vgg9fc_speck", "--seeds", "42",
+                             "--Ks", "3,4,5,0", "--group-size", "4", "--anchor-dir", "results/ksweep", "--out", d])
+        text = paths[0].read_text()
+        for k in (3, 4, 5, 0):
+            assert f"vgg9fc_speck_if_L15_k{k}_s42_float_bnref_relu.pth" in text, k
+            assert f"--k={k} " in text, k
+        assert text.count("--stage=float") == 4
