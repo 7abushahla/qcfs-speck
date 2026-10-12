@@ -35,3 +35,17 @@ def test_sweep_loaders_val_split():
     assert x.min() < 0 < x.max()            # normalized float input, not pixel codes
     two = get_sweep_cifar10_loaders(300, 0, g)
     assert len(two) == 2 and len(two[0].dataset) == 50000
+
+
+def test_completion_equals_ann_at_T_equals_L():
+    from completion_sj import completion_eval
+    from qcfs_snn_pipeline import canonical_snn_from_if_model
+    dev = torch.device("cpu")
+    for arch in ("vgg16", "resnet18"):
+        m_if = build_qcfs_equiv_model(arch, "if", L=3, num_classes=10).eval()
+        snn = canonical_snn_from_if_model(m_if, dev, arch=arch)
+        x = torch.rand(8, 3, 32, 32)
+        y = torch.randint(0, 10, (8,))
+        r = completion_eval(snn, m_if, [(x, y)], T=3, device=dev)
+        assert r["n"] == 8 and r["e_a"] == 0.0 and r["n_d"] == 0, (arch, r)
+        assert r["acc_ann"] == r["acc_completion"]
