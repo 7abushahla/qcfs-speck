@@ -88,7 +88,8 @@ def get_speck_cifar10_loaders(
     generator: torch.Generator,
     data_root: Path | None = None,
 ):
-    """Loaders for the Speck networks: k-bit pixels with no mean subtraction, and a validation split.
+    """Loaders for the Speck networks: k-bit pixels with no mean subtraction (k = 0: normalized float input, the
+    Part A transform, for the k sweep's reference anchor), and a validation split.
 
     Augmentation as in get_sweep_cifar10_loaders (crop, flip, CIFAR10Policy, Cutout), with Normalize replaced by
     PixelQuantize(k) applied after augmentation. Training uses the 45,000 images outside the fixed val5000 subset;
@@ -101,15 +102,19 @@ def get_speck_cifar10_loaders(
     from subsets import load_subset
 
     root = (data_root if data_root is not None else default_cifar10_root()).expanduser()
+    if k == 0:                                   # Part A's float input, for the k sweep's reference anchor
+        pix = transforms.Normalize((0.4914, 0.4822, 0.4465), (0.2023, 0.1994, 0.2010))
+    else:
+        pix = PixelQuantize(k)
     train_tf = transforms.Compose([
         transforms.RandomCrop(32, padding=4),
         transforms.RandomHorizontalFlip(),
         CIFAR10Policy(),
         transforms.ToTensor(),
-        PixelQuantize(k),
+        pix,
         Cutout(n_holes=1, length=16),
     ])
-    test_tf = transforms.Compose([transforms.ToTensor(), PixelQuantize(k)])
+    test_tf = transforms.Compose([transforms.ToTensor(), pix])
     val_idx = load_subset("val5000")
     keep = sorted(set(range(50000)) - set(val_idx))
     train_ds = torch.utils.data.Subset(datasets.CIFAR10(root, train=True, download=True, transform=train_tf), keep)

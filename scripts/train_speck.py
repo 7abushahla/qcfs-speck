@@ -49,7 +49,7 @@ def parse(argv=None):
     ap.add_argument("--arch", choices=SPECK_ARCHS, required=True)
     ap.add_argument("--mode", choices=("if", "matched"), default="if", help="if = QCFS, matched = QCFSActQ")
     ap.add_argument("--L", type=int, required=True)
-    ap.add_argument("--k", type=int, default=4, help="pixel bits")
+    ap.add_argument("--k", type=int, default=4, help="pixel bits; 0 = normalized float input (float stage only)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--stage", choices=("float", "qat"), required=True)
     ap.add_argument("--init-from", default=None, help="qat: the float-stage checkpoint")
@@ -93,6 +93,8 @@ def parse(argv=None):
     a = ap.parse_args(argv)
     if a.stage == "qat" and not a.init_from:
         ap.error("--stage qat needs --init-from <float checkpoint>")
+    if a.stage == "qat" and a.k == 0:
+        ap.error("--k 0 (float input) is a float-stage reference only; the QAT stage needs k >= 1")
     if a.stage == "qat":
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
         a.norm = ck.get("record", {}).get("args", {}).get("norm", "scale")       # the anchor decides the slot type

@@ -153,7 +153,8 @@ class TiedQATConv2d(nn.Conv2d):
 
 def set_tied_units(model: nn.Module) -> None:
     """Wire unit_in and thresh_out of every TiedQATConv2d along model.body, from the current thresholds."""
-    unit = 1.0 / (2 ** int(model.pixel_bits) - 1)
+    k = int(model.pixel_bits)
+    unit = 1.0 if k == 0 else 1.0 / (2 ** k - 1)     # k = 0: float input, one unit per input value
     pending = None
     for m in model.body:
         if isinstance(m, TiedQATConv2d):
@@ -402,7 +403,7 @@ class SpeckVGG(nn.Module):
         self.register_buffer("pixel_bits", torch.tensor(int(k), dtype=torch.long))
         self.speck_kwargs = dict(k=k, theta_ints=theta_ints, dropout=dropout)
         mods, specs, cin, hw, i = [], [], 3, 32, 0
-        first_max = 127 // 2 ** (k - 1)
+        first_max = 127 if k == 0 else 127 // 2 ** (k - 1)      # k = 0: float input, no bit-plane fold
 
         def add(name, cout, ksize, pad, out_hw, last=False):
             nonlocal cin, i

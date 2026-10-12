@@ -49,3 +49,14 @@ def test_completion_equals_ann_at_T_equals_L():
         r = completion_eval(snn, m_if, [(x, y)], T=3, device=dev)
         assert r["n"] == 8 and r["e_a"] == 0.0 and r["n_d"] == 0, (arch, r)
         assert r["acc_ann"] == r["acc_completion"]
+
+
+def test_float_input_anchor_k0():
+    from sweep_cifar10 import get_speck_cifar10_loaders
+    g = torch.Generator().manual_seed(0)
+    train, val, test = get_speck_cifar10_loaders(0, 300, 0, g)
+    x, _ = next(iter(val))
+    assert x.min() < 0 < x.max() and len(train.dataset) == 45000
+    net = build_qcfs_equiv_model("vgg9fc_speck", "if", L=15, num_classes=10, k=0)
+    assert net.layer_specs()[0]["max_int"] == 127 and int(net.pixel_bits) == 0
+    assert net(torch.randn(2, 3, 32, 32)).shape == (2, 10)
