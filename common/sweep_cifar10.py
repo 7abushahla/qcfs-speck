@@ -32,8 +32,14 @@ def get_sweep_cifar10_loaders(
     workers: int,
     generator: torch.Generator,
     data_root: Path | None = None,
-) -> tuple[DataLoader, DataLoader]:
-    """Same pipeline as ``QCFS/Preprocess/getdataloader.GetCifar10`` (QCFS aug + Cutout)."""
+    val: bool = False,
+):
+    """Same pipeline as ``QCFS/Preprocess/getdataloader.GetCifar10`` (QCFS aug + Cutout).
+
+    val=False: (train, test) on all 50,000 training images, the QCFS code's own protocol.
+    val=True: (train, val, test) on the 45,000 / val5000 / test split shared with the Speck networks; val uses
+    the test transform.
+    """
     sys.path.insert(0, str(REPO_ROOT / "QCFS"))
     from Preprocess.augment import CIFAR10Policy, Cutout  # noqa: E402
 
@@ -59,21 +65,19 @@ def get_sweep_cifar10_loaders(
     pin = torch.cuda.is_available()
     train_ds = datasets.CIFAR10(root, train=True, download=True, transform=train_tf)
     test_ds = datasets.CIFAR10(root, train=False, download=True, transform=test_tf)
-    train_loader = DataLoader(
-        train_ds,
-        batch_size=batch_size,
-        shuffle=True,
-        num_workers=workers,
-        generator=generator,
-        pin_memory=pin,
-    )
-    test_loader = DataLoader(
-        test_ds,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=workers,
-        pin_memory=pin,
-    )
+    val_loader = None
+    if val:
+        from subsets import load_subset
+        val_idx = load_subset("val5000")
+        keep = sorted(set(range(50000)) - set(val_idx))
+        val_ds = torch.utils.data.Subset(datasets.CIFAR10(root, train=True, download=True, transform=test_tf), val_idx)
+        train_ds = torch.utils.data.Subset(train_ds, keep)
+        val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=workers, pin_memory=pin)
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=workers,
+                              generator=generator, pin_memory=pin)
+    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=workers, pin_memory=pin)
+    if val:
+        return train_loader, val_loader, test_loader
     return train_loader, test_loader
 
 
