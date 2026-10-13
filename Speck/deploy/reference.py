@@ -5,6 +5,9 @@ reference      the ordinary converted SNN under direct encoding, m = v + K x + b
                the per-step target of the arm-and-check schedule
 represented_counts   the completion target: integrate the whole window, then count,
                c = clip(floor((I + T b) / Theta + 1/2), 0, T), the represented ANN on the integer grid
+represented_logits   the readout: the output layer is read, not spiked; its logit is the window drive I + T b, no clip
+               and no floor, the accumulated linear output that conversion work reads (on the device, theta c + u(T)
+               - theta/2 from the output core's counts and final state)
 float_snn_counts     the float QCFS SNN (SpikingJelly pipeline) read layer by layer, for gate G-B
 """
 from __future__ import annotations
@@ -58,6 +61,25 @@ def predict(spikes_last) -> int:
     top = int(c.max())
     winners = (c == top).nonzero().flatten()
     return int(winners[0]) if len(winners) == 1 else -1
+
+
+def predict_logits(z: torch.Tensor) -> int:
+    """argmax of the integer logits; an exact tie among the top logits is -1 (no decision)."""
+    z = z.flatten()
+    winners = (z == z.max()).nonzero().flatten()
+    return int(winners[0]) if len(winners) == 1 else -1
+
+
+def represented_logits(layers, img, T, k=4, planes=True) -> torch.Tensor:
+    """The output layer's window drive I + T b (LongTensor [classes, 1, 1]) on the represented counts of the layers
+    before it; the readout of the represented ANN."""
+    x = _input(layers, img, k, planes) * T
+    for L in layers[:-1]:
+        I = L.conv(x) + T * L.bias.double()[:, None, None]
+        c = torch.clamp(torch.floor(I / L.theta + 0.5), 0, T)
+        x = sum_pool(c, L.pool_after) if L.pool_after > 1 else c
+    last = layers[-1]
+    return (last.conv(x) + T * last.bias.double()[:, None, None]).round().long()
 
 
 def represented_counts(layers, img, T, k=4, planes=True):

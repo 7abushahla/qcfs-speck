@@ -591,7 +591,16 @@ class Runner:
                 routed = self._input_events(inputs, t)
                 for l, c in enumerate(self.cores):
                     routed = self._step_core(l, t, routed, out, compare_states)
+        out["readout"] = self._readout(out, T)
         return out
+
+    def _readout(self, out, T):
+        """The output layer is read, not spiked: its logits are theta c + (u(T) - v0) = I + T b, from the output
+        core's window counts and one final state read (the accumulated linear readout of conversion work)."""
+        l, c = len(self.cores) - 1, self.cores[-1]
+        counts = np.sum([np.asarray(out["counts"][l][t]) for t in range(T)], axis=0).astype(np.int64)
+        state = np.asarray(self.backend.read_states(l))[:c.cout].astype(np.int64)
+        return dict(counts=counts, state=state, logits=c.theta * counts + (state - c.v0))
 
     def _record_phase(self, out, l, t, name, rec):
         rec.update(core=l, step=t, phase=name)

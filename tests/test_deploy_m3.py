@@ -10,7 +10,7 @@ for p in ("QCFS", "QCFSActQ", "common", "Speck"):
 from deploy.calibrate import calibrate, theta_from_budget  # noqa: E402
 from deploy.encoding import planes_from_image  # noqa: E402
 from deploy.layers import Layer, bias_frames, layers_from_model  # noqa: E402
-from deploy.reference import predict, reference, represented_counts, sum_pool  # noqa: E402
+from deploy.reference import predict, predict_logits, reference, represented_counts, represented_logits, sum_pool  # noqa: E402
 from Models import init_weights_fixed  # noqa: E402
 from Models.speck import ScaleNorm2d, calibrate_thresholds, fold_norms, set_quantize  # noqa: E402
 from qcfs_equiv_models import build_qcfs_equiv_model  # noqa: E402
@@ -89,6 +89,34 @@ def test_represented_counts_match_constant_input_reference():
     spikes, _, _ = reference([L1], img, T=5, planes=False)
     c = represented_counts([L1], img, T=5, planes=False)
     assert int(c[0].sum()) == sum(int(s.sum()) for s in spikes[0]) == min(5, (5 * 5 + 5) // 10)
+
+
+def test_represented_logits_are_the_output_layer_window_drive():
+    # the output layer is read, not spiked: its logit is I + T b, no clip and no floor; the hidden layer still counts
+    w1 = torch.tensor([[[[3]], [[2]]]], dtype=torch.long)                  # one hidden feature, drive 5 per step
+    L1 = Layer("c0", w1, 10, 5, 1, 0, 1, 1)                                 # counts clip(floor((25 + 0)/10 + 1/2), 0, 5) = 3
+    w2 = torch.tensor([[[[4]]], [[[-1]]], [[[2]]]], dtype=torch.long)       # three classes on the hidden count
+    L2 = Layer("fc", w2, 8, 4, 1, 0, 1, 1, bias=torch.tensor([1, 50, -3]))
+    img = torch.tensor([[[1]], [[1]]], dtype=torch.long)
+    T = 5
+    z = represented_logits([L1, L2], img, T=T, planes=False)
+    c = represented_counts([L1, L2], img, T=T, planes=False)
+    assert int(c[0].sum()) == 3
+    assert z.shape == (3, 1, 1) and z.flatten().tolist() == [4 * 3 + T * 1, -1 * 3 + T * 50, 2 * 3 - T * 3]
+    assert predict_logits(z) == 1
+    assert predict_logits(torch.tensor([[[7]], [[7]], [[0]]])) == -1       # an exact tie is no decision
+
+
+def test_readout_identity_spikes_plus_residual_state():
+    # under the step rule, theta * (spikes over the window) + (v(T) - v(0)) = I + T b for the output layer (no saturation)
+    L1 = Layer("c0", torch.tensor([[[[3]], [[2]]]], dtype=torch.long), 10, 5, 1, 0, 1, 1)
+    L2 = Layer("fc", torch.tensor([[[[4]]], [[[-1]]]], dtype=torch.long), 8, 4, 1, 0, 1, 1, bias=torch.tensor([1, -3]))
+    img = torch.tensor([[[1]], [[1]]], dtype=torch.long)
+    T = 5
+    spikes, states, _ = reference([L1, L2], img, T=T, planes=False)
+    total = L2.theta * sum(s for s in spikes[1]) + (states[1][-1] - L2.v0)
+    drive = sum(L2.drive(sum_pool(s, 1) if False else s.double()) for s in spikes[0])
+    assert total.double().flatten().tolist() == drive.flatten().tolist()
 
 
 # ----------------------------------------------------------------------------- calibration and the budget rule

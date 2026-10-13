@@ -10,7 +10,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Speck"))
 from deploy.layers import Layer  # noqa: E402
 from run.runner import (BarrierError, CHECK_TO_MARKER, FLOOR, MARK_W, RAISED, ReferenceBackend, Runner, bias_plan, build_cores,  # noqa: E402
-                        compare_step_level, lattice, mark_window, pool_events, route_spikes, split_magnitude,
+                        compare_step_level, lattice, mark_window, pool_events, route_spikes, split_magnitude, step_reference,
                         touch_counts)
 
 PADDED = (32, 16, 8, 4, 2, 1)
@@ -221,6 +221,34 @@ def test_runner_matches_step_level_rule_without_saturation():
         assert cmp["local_mismatch_unsaturated"] == 0, cmp
         assert cmp["saturated_neuron_steps"] == 0
         assert cmp["free_spike_mismatch"] == 0 and cmp["free_state_mismatch"] == 0, cmp
+
+
+def test_runner_readout_is_the_output_layer_window_drive():
+    # out["readout"]: the output core's window counts, final state and logits theta c + (u(T) - v0) = I + T b, the
+    # represented logits under completion and the step reference's accumulated drive under the step schedule
+    from deploy.reference import represented_logits
+    from run.runner import image_planes
+    layers = _layers_small(1)
+    g = torch.Generator().manual_seed(5)
+    img = torch.randint(0, 16, (3, 8, 8), generator=g)
+    L0 = layers[0]
+    wide = [Layer(L0.name, L0.w.repeat(1, 4, 1, 1), L0.theta, L0.v0, 1, 1, 8, 8, 2, L0.bias)] + layers[1:]
+    T = 4
+    for schedule in ("step", "completion"):
+        r = Runner(wide, ReferenceBackend(), schedule, k=4)
+        out = r.run(img, T)
+        assert out["markers_ok"]
+        ro = out["readout"]
+        last = r.cores[-1]
+        expect = last.theta * np.asarray(ro["counts"]) + (np.asarray(ro["state"]) - last.v0)
+        assert np.array_equal(np.asarray(ro["logits"]), expect)
+        if schedule == "completion":
+            z = represented_logits(wide, img, T, 4).numpy().astype(np.int64)
+            assert np.array_equal(np.asarray(ro["logits"]), z), schedule
+        else:
+            s_, v_ = step_reference(r.cores, image_planes(img, 4), T)
+            tot = last.theta * sum(s_[-1]) + (v_[-1][-1] - last.v0)
+            assert np.array_equal(np.asarray(ro["logits"]), tot), schedule
 
 
 def test_two_consecutive_1x1_layers():
