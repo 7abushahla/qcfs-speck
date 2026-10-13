@@ -124,17 +124,18 @@ def test_qat_default_anchor_dir_is_the_bias_head_folder():
         assert 'INIT="results/anchors300-bias-head/vgg9fc_speck_if_L15_k4_s42_float_bnref_relu.pth"' in text
 
 
-def test_qat_default_lr_is_0_001():
-    # lr 0.01 collapses VGG-16 joint QAT from some switch states (2026-10-13 debug); 0.001 trains every such case
+def test_qat_default_lr_is_0_003():
+    # one rule for the matrix (2026-10-13 rate check at L = 2 with the fixed switch): 0.01 collapses VGG-16 from some
+    # switch states, 0.003 trains it (test 91.37 at 20 epochs vs 90.14 at 0.001) and VGG-9 is indifferent to the rate
     with tempfile.TemporaryDirectory() as d:
         paths = write_sweep(["--stage", "qat", "--methods", "QCFS", "--archs", "vgg16_speck", "--Ls", "2",
                              "--seeds", "42", "--out", d])
-        assert "--lr=0.001 " in paths[0].read_text()
+        assert "--lr=0.003 " in paths[0].read_text()
         import torch
         from train_speck import parse
         ck = str(Path(d) / "anchor.pth")
         torch.save({"state_dict": {}, "record": {"args": {"norm": "bn", "act": "relu"}}}, ck)
-        assert parse(["--arch", "vgg16_speck", "--L", "2", "--stage", "qat", "--init-from", ck]).lr == 0.001
+        assert parse(["--arch", "vgg16_speck", "--L", "2", "--stage", "qat", "--init-from", ck]).lr == 0.003
 
 
 def test_qat_default_epochs_is_100():

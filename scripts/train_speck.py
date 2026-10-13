@@ -63,7 +63,7 @@ def parse(argv=None):
                          "weights follow in the qat stage); relu = a plain float anchor, the ai8x order, with "
                          "weight and activation quantization switched on together in the qat stage")
     ap.add_argument("--epochs", type=int, default=300)
-    ap.add_argument("--lr", type=float, default=None, help="default 0.1 (float), 0.001 (qat)")
+    ap.add_argument("--lr", type=float, default=None, help="default 0.1 (float), 0.003 (qat)")
     ap.add_argument("--wd", type=float, default=5e-4)
     ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--workers", type=int, default=0)
@@ -99,7 +99,7 @@ def parse(argv=None):
     if a.stage == "qat":
         a.act = ck.get("record", {}).get("args", {}).get("act", "qcfs")     # the anchor decides the switch
     if a.lr is None:
-        a.lr = 0.1 if a.stage == "float" else 0.001
+        a.lr = 0.1 if a.stage == "float" else 0.003
     if a.snn_T is None:
         a.snn_T = a.L
     if a.stage == "qat" and a.theta_from in ("budget", "range"):
