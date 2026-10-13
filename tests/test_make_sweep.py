@@ -124,6 +124,19 @@ def test_qat_default_anchor_dir_is_the_bias_head_folder():
         assert 'INIT="results/anchors300-bias-head/vgg9fc_speck_if_L15_k4_s42_float_bnref_relu.pth"' in text
 
 
+def test_qat_default_lr_is_0_001():
+    # lr 0.01 collapses VGG-16 joint QAT from some switch states (2026-10-13 debug); 0.001 trains every such case
+    with tempfile.TemporaryDirectory() as d:
+        paths = write_sweep(["--stage", "qat", "--methods", "QCFS", "--archs", "vgg16_speck", "--Ls", "2",
+                             "--seeds", "42", "--out", d])
+        assert "--lr=0.001 " in paths[0].read_text()
+        import torch
+        from train_speck import parse
+        ck = str(Path(d) / "anchor.pth")
+        torch.save({"state_dict": {}, "record": {"args": {"norm": "bn", "act": "relu"}}}, ck)
+        assert parse(["--arch", "vgg16_speck", "--L", "2", "--stage", "qat", "--init-from", ck]).lr == 0.001
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

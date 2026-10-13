@@ -324,7 +324,7 @@ def parse_args(argv=None):
         given = set(argv if argv is not None else __import__("sys").argv[1:])
         if not any(x.startswith("--epochs") for x in given): a.epochs = 20
         if not any(x.startswith("--batch-size") for x in given): a.batch_size = 300
-        if not any(x.startswith("--lr") for x in given): a.lr = 0.01
+        if not any(x.startswith("--lr") for x in given): a.lr = 0.001
     return a
 
 

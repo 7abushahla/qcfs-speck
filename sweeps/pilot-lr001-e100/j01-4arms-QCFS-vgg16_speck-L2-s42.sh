@@ -7,7 +7,7 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=8G
 #SBATCH --time=24:00:00
-#SBATCH --job-name=pilot-e20-j01
+#SBATCH --job-name=pilot-lr001-e100-j01
 #SBATCH --output=logs/slurm/%x-%j.out
 #
 # 4 arm(s), run back to back on ONE GPU in this order:
@@ -64,14 +64,14 @@ FAILED=()
 
 # ---------------------------------------------------------------- arm 1/4
 INIT="results/anchors300-bias-head/vgg16_speck_if_L15_k5_s42_float_bnref_relu.pth"
-OUTJ="results/pilot/e20/vgg16_speck_if_L2_k5_s42_qat_bnref_relu.json"
+OUTJ="results/pilot-lr001/e100/vgg16_speck_if_L2_k5_s42_qat_bnref_relu.json"
 if [[ -f "$OUTJ" ]]; then
     echo "[skip] QCFS-vgg16_speck-L2-s42: $OUTJ exists"; DONE+=("QCFS-vgg16_speck-L2-s42")
 elif [[ ! -f "$INIT" ]]; then
     echo "[FAIL] QCFS-vgg16_speck-L2-s42: anchor $INIT missing"; FAILED+=("QCFS-vgg16_speck-L2-s42")
 else
     echo "[run] QCFS-vgg16_speck-L2-s42 at $(date '+%F %T')"
-    mkdir -p "results/pilot/e20"
+    mkdir -p "results/pilot-lr001/e100"
     if "$ENV_PY" -u scripts/train_speck.py \
         --arch=vgg16_speck \
         --mode=if \
@@ -80,13 +80,13 @@ else
         --seed=42 \
         --stage=qat \
         --init-from="$INIT" \
-        --epochs=20 \
+        --epochs=100 \
         --batch-size=300 \
-        --lr=0.01 \
+        --lr=0.001 \
         --wd=0.0005 \
         --workers=0 \
         --theta-from=weights \
-        --out-dir="results/pilot/e20" \
+        --out-dir="results/pilot-lr001/e100" \
         --det && [[ -f "$OUTJ" ]]; then
         DONE+=("QCFS-vgg16_speck-L2-s42")
     else
@@ -96,14 +96,14 @@ fi
 
 # ---------------------------------------------------------------- arm 2/4
 INIT="results/anchors300-bias-head/vgg16_speck_if_L15_k5_s42_float_bnref_relu.pth"
-OUTJ="results/pilot/e20/vgg16_speck_if_L32_k5_s42_qat_bnref_relu.json"
+OUTJ="results/pilot-lr001/e100/vgg16_speck_if_L32_k5_s42_qat_bnref_relu.json"
 if [[ -f "$OUTJ" ]]; then
     echo "[skip] QCFS-vgg16_speck-L32-s42: $OUTJ exists"; DONE+=("QCFS-vgg16_speck-L32-s42")
 elif [[ ! -f "$INIT" ]]; then
     echo "[FAIL] QCFS-vgg16_speck-L32-s42: anchor $INIT missing"; FAILED+=("QCFS-vgg16_speck-L32-s42")
 else
     echo "[run] QCFS-vgg16_speck-L32-s42 at $(date '+%F %T')"
-    mkdir -p "results/pilot/e20"
+    mkdir -p "results/pilot-lr001/e100"
     if "$ENV_PY" -u scripts/train_speck.py \
         --arch=vgg16_speck \
         --mode=if \
@@ -112,13 +112,13 @@ else
         --seed=42 \
         --stage=qat \
         --init-from="$INIT" \
-        --epochs=20 \
+        --epochs=100 \
         --batch-size=300 \
-        --lr=0.01 \
+        --lr=0.001 \
         --wd=0.0005 \
         --workers=0 \
         --theta-from=weights \
-        --out-dir="results/pilot/e20" \
+        --out-dir="results/pilot-lr001/e100" \
         --det && [[ -f "$OUTJ" ]]; then
         DONE+=("QCFS-vgg16_speck-L32-s42")
     else
@@ -128,14 +128,14 @@ fi
 
 # ---------------------------------------------------------------- arm 3/4
 INIT="results/anchors300-bias-head/vgg9fc_speck_if_L15_k5_s42_float_bnref_relu.pth"
-OUTJ="results/pilot/e20/vgg9fc_speck_if_L2_k5_s42_qat_bnref_relu.json"
+OUTJ="results/pilot-lr001/e100/vgg9fc_speck_if_L2_k5_s42_qat_bnref_relu.json"
 if [[ -f "$OUTJ" ]]; then
     echo "[skip] QCFS-vgg9fc_speck-L2-s42: $OUTJ exists"; DONE+=("QCFS-vgg9fc_speck-L2-s42")
 elif [[ ! -f "$INIT" ]]; then
     echo "[FAIL] QCFS-vgg9fc_speck-L2-s42: anchor $INIT missing"; FAILED+=("QCFS-vgg9fc_speck-L2-s42")
 else
     echo "[run] QCFS-vgg9fc_speck-L2-s42 at $(date '+%F %T')"
-    mkdir -p "results/pilot/e20"
+    mkdir -p "results/pilot-lr001/e100"
     if "$ENV_PY" -u scripts/train_speck.py \
         --arch=vgg9fc_speck \
         --mode=if \
@@ -144,13 +144,13 @@ else
         --seed=42 \
         --stage=qat \
         --init-from="$INIT" \
-        --epochs=20 \
+        --epochs=100 \
         --batch-size=300 \
-        --lr=0.01 \
+        --lr=0.001 \
         --wd=0.0005 \
         --workers=0 \
         --theta-from=weights \
-        --out-dir="results/pilot/e20" \
+        --out-dir="results/pilot-lr001/e100" \
         --det && [[ -f "$OUTJ" ]]; then
         DONE+=("QCFS-vgg9fc_speck-L2-s42")
     else
@@ -160,14 +160,14 @@ fi
 
 # ---------------------------------------------------------------- arm 4/4
 INIT="results/anchors300-bias-head/vgg9fc_speck_if_L15_k5_s42_float_bnref_relu.pth"
-OUTJ="results/pilot/e20/vgg9fc_speck_if_L32_k5_s42_qat_bnref_relu.json"
+OUTJ="results/pilot-lr001/e100/vgg9fc_speck_if_L32_k5_s42_qat_bnref_relu.json"
 if [[ -f "$OUTJ" ]]; then
     echo "[skip] QCFS-vgg9fc_speck-L32-s42: $OUTJ exists"; DONE+=("QCFS-vgg9fc_speck-L32-s42")
 elif [[ ! -f "$INIT" ]]; then
     echo "[FAIL] QCFS-vgg9fc_speck-L32-s42: anchor $INIT missing"; FAILED+=("QCFS-vgg9fc_speck-L32-s42")
 else
     echo "[run] QCFS-vgg9fc_speck-L32-s42 at $(date '+%F %T')"
-    mkdir -p "results/pilot/e20"
+    mkdir -p "results/pilot-lr001/e100"
     if "$ENV_PY" -u scripts/train_speck.py \
         --arch=vgg9fc_speck \
         --mode=if \
@@ -176,13 +176,13 @@ else
         --seed=42 \
         --stage=qat \
         --init-from="$INIT" \
-        --epochs=20 \
+        --epochs=100 \
         --batch-size=300 \
-        --lr=0.01 \
+        --lr=0.001 \
         --wd=0.0005 \
         --workers=0 \
         --theta-from=weights \
-        --out-dir="results/pilot/e20" \
+        --out-dir="results/pilot-lr001/e100" \
         --det && [[ -f "$OUTJ" ]]; then
         DONE+=("QCFS-vgg9fc_speck-L32-s42")
     else
