@@ -600,7 +600,11 @@ class Runner:
         l, c = len(self.cores) - 1, self.cores[-1]
         counts = np.sum([np.asarray(out["counts"][l][t]) for t in range(T)], axis=0).astype(np.int64)
         state = np.asarray(self.backend.read_states(l))[:c.cout].astype(np.int64)
-        return dict(counts=counts, state=state, logits=c.theta * counts + (state - c.v0))
+        # an output neuron that met the ceiling (reset at the crossing) or the floor (clamped) lost drive, and the
+        # identity does not hold for it: the count says how many, and exactness is stated for the others
+        sat = [np.asarray(s) for s in out["saturation"][l] if s is not None]
+        saturated = int(np.any(sat, axis=0).sum()) if sat else 0
+        return dict(counts=counts, state=state, logits=c.theta * counts + (state - c.v0), saturated=saturated)
 
     def _record_phase(self, out, l, t, name, rec):
         rec.update(core=l, step=t, phase=name)

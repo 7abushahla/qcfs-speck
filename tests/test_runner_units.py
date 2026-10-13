@@ -242,6 +242,7 @@ def test_runner_readout_is_the_output_layer_window_drive():
         last = r.cores[-1]
         expect = last.theta * np.asarray(ro["counts"]) + (np.asarray(ro["state"]) - last.v0)
         assert np.array_equal(np.asarray(ro["logits"]), expect)
+        assert ro["saturated"] == 0                       # no output neuron met the ceiling or the floor
         if schedule == "completion":
             z = represented_logits(wide, img, T, 4).numpy().astype(np.int64)
             assert np.array_equal(np.asarray(ro["logits"]), z), schedule
@@ -249,6 +250,21 @@ def test_runner_readout_is_the_output_layer_window_drive():
             s_, v_ = step_reference(r.cores, image_planes(img, 4), T)
             tot = last.theta * sum(s_[-1]) + (v_[-1][-1] - last.v0)
             assert np.array_equal(np.asarray(ro["logits"]), tot), schedule
+
+
+def test_runner_readout_counts_output_saturation():
+    # an output core whose window drive passes the 16-bit ceiling in completion's raised data phase: the state is reset
+    # at the crossing and the identity theta c + u(T) - v0 = I + T b no longer holds, so the readout reports how many
+    # output neurons saturated (the paper states exactness for the unsaturated ones and counts the rest)
+    g = torch.Generator().manual_seed(2)
+    img = torch.randint(0, 16, (3, 8, 8), generator=g)
+    w = torch.full((2, 12, 8, 8), 127, dtype=torch.long)          # every bit-plane pixel adds 127: tens of thousands per step
+    out_layer = Layer("fc", w, 1000, 500, 1, 0, 8, 1, 1, torch.zeros(2, dtype=torch.long))
+    r = Runner([out_layer], ReferenceBackend(), "completion", k=4)
+    out = r.run(img, 4)
+    assert out["markers_ok"]
+    assert out["readout"]["saturated"] == 2
+    assert np.asarray(out["readout"]["logits"]).shape == (2, 1, 1)
 
 
 def test_two_consecutive_1x1_layers():
