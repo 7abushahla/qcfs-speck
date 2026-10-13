@@ -35,7 +35,7 @@ import torch
 HERE = pathlib.Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[1]))
 from deploy.layers import Layer  # noqa: E402
-from deploy.reference import predict, reference, represented_counts  # noqa: E402
+from deploy.reference import predict_logits, reference_logits, represented_counts, represented_logits  # noqa: E402
 from run.runner import (ReferenceBackend, Runner, compare_step_level, deployed_layers, image_planes)  # noqa: E402
 from run.specksim_backend import SpecksimBackend  # noqa: E402
 
@@ -173,11 +173,11 @@ def vgg(path, Ts, n, schedules, round_bias=False):
                 res, out, r = run_case(f"{tag}_img{i}", layers, img, T, image_planes(img, k), schedule, k,
                                        round_bias)
                 dep = deployed_layers(layers, r.cores)
-                cnt_last = [torch.as_tensor(c) for c in out["counts"][-1]]
                 res["label"] = int(labels[i])
-                res["prediction"] = predict(cnt_last)
-                res["reference_prediction_trained_bias"] = predict(reference(layers, img, T, k)[0][-1])
-                res["reference_prediction_delivered_bias"] = predict(reference(dep, img, T, k)[0][-1])
+                # the output layer is read, not spiked: decisions from the logits theta c + u(T) - theta/2
+                res["prediction"] = predict_logits(torch.as_tensor(out["readout"]["logits"]))
+                res["reference_prediction_trained_bias"] = predict_logits(reference_logits(layers, img, T, k))
+                res["reference_prediction_delivered_bias"] = predict_logits(reference_logits(dep, img, T, k))
                 if schedule == "completion":
                     rep = represented_counts(dep, img, T, k)
                     win = [sum(out["counts"][l]) for l in range(len(layers))]
@@ -197,7 +197,7 @@ def vgg(path, Ts, n, schedules, round_bias=False):
                     res["completion_vs_represented"] = dict(
                         neurons_differing=[int((torch.as_tensor(w_) != rc).sum()) for w_, rc in zip(win, rep)],
                         local_differing_in_mark_window=loc_in, local_differing_outside_mark_window=loc_out,
-                        prediction_represented=int(rep[-1].flatten().argmax()) if int((rep[-1] == rep[-1].max()).sum()) == 1 else -1)
+                        prediction_represented=predict_logits(represented_logits(dep, img, T, k)))
                 rows.append(res)
                 plog, keys = _phase_log(out)
                 logs.append(plog)
@@ -279,10 +279,11 @@ def accuracy(path, Ts, n, round_bias=False):
         for i in range(n):
             img = quantize_pixels(xs[i], k)
             x0 = image_planes(img, k)
-            p = dict(trained_bias=predict(reference(layers, img, T, k)[0][-1]))
+            p = dict(trained_bias=predict_logits(reference_logits(layers, img, T, k)))
+            last = dep_cores[-1]
             for v, et in (("deployed", False), ("old_closing_all_layers", True), ("old_closing_conv_only", conv_only)):
-                s_, _ = step_reference(dep_cores, x0, T, et)
-                p[v] = predict([torch.as_tensor(a) for a in s_[-1]])
+                s_, v_ = step_reference(dep_cores, x0, T, et)
+                p[v] = predict_logits(torch.as_tensor(last.theta * sum(s_[-1]) + (v_[-1][-1] - last.v0)))
             y = int(ys[i])
             for v in variants:
                 acc[v] += p[v] == y

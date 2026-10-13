@@ -26,7 +26,7 @@ FIELDS = ("name", "w", "theta", "v0", "stride", "pad", "in_hw", "out_hw", "pool_
 def export(ckpt, out, n=10, offset=0):
     from torchvision import datasets, transforms
     from deploy.layers import layers_from_checkpoint
-    from deploy.reference import predict, reference
+    from deploy.reference import predict_logits, reference_logits
     from input_quant import quantize_pixels
     from sweep_cifar10 import default_cifar10_root
     ck = torch.load(ckpt, map_location="cpu", weights_only=False)
@@ -37,7 +37,7 @@ def export(ckpt, out, n=10, offset=0):
     idx = list(range(offset, offset + n))
     imgs = torch.stack([quantize_pixels(ds[i][0], k) for i in idx]).to(torch.uint8)
     labels = torch.tensor([ds[i][1] for i in idx])
-    preds = {T: [predict(reference(layers, imgs[j].long(), T, k)[0][-1]) for j in range(n)] for T in (2, 8)}
+    preds = {T: [predict_logits(reference_logits(layers, imgs[j].long(), T, k)) for j in range(n)] for T in (2, 8)}
     blob = dict(arch=arch, k=k, checkpoint=pathlib.Path(ckpt).name, test_indices=idx, images=imgs, labels=labels,
                 reference_predictions=preds,
                 layers=[{f: getattr(L, f) for f in FIELDS} for L in layers])

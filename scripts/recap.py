@@ -89,8 +89,7 @@ def main(argv=None):
     print(f"[{tag}] after the re-cap alone: val {rec['val_acc_recap']:.2f}, test {rec['test_acc_recap']:.2f}")
 
     if a.epochs > 0:
-        res = train_epochs(model, loaders, device, a.epochs, a.lr, ta.wd, ta.max_steps_per_epoch, print,
-                           ta.logit_scale, ta.loss_on)
+        res = train_epochs(model, loaders, device, a.epochs, a.lr, ta.wd, ta.max_steps_per_epoch, print)
         model.load_state_dict(res["best"]["state"])
         freeze_theta_ints(model)
         report = calibrate(layers_from_model(model), loaders["cal"], T=ta.L, k=ta.k, device=device)

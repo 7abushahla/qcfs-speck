@@ -28,7 +28,7 @@ import torch
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from deploy.reference import predict  # noqa: E402
+from deploy.reference import predict_logits  # noqa: E402
 from run.chip_backend import ChipBackend  # noqa: E402
 from run.export_layers import load_layers  # noqa: E402
 from run.runner import Runner  # noqa: E402
@@ -71,7 +71,7 @@ def run_condition(layers, imgs, labels, k, cond, T, n, repeats, S, pace, rate, i
             host = [p["host_ms"] - S / 1e3 - (p["chip_us"] - S) / 1e3 for p in log
                     if p.get("chip_us") is not None and p.get("host_ms") is not None]
             rows.append(dict(repeat=rep, image=i, label=int(labels[i]),
-                             prediction=int(predict([torch.as_tensor(c) for c in out["counts"][-1]])),
+                             prediction=int(predict_logits(torch.as_tensor(out["readout"]["logits"]))),
                              markers_ok=bool(out["markers_ok"]), barriers=len(log),
                              device_ms=float(sum(dev)), host_ms=float(sum(host)), wall_ms=1e3 * wall,
                              device_ms_by_core=[float(sum((p["chip_us"] - S) / 1e3 for p in log

@@ -137,6 +137,15 @@ def test_qat_default_lr_is_0_001():
         assert parse(["--arch", "vgg16_speck", "--L", "2", "--stage", "qat", "--init-from", ck]).lr == 0.001
 
 
+def test_qat_default_epochs_is_100():
+    # the pilot (2026-10-13): at L = 2 the 100-epoch arm beat 50 and 20 (91.91 / 91.10 / 90.14 test on VGG-16); the
+    # joint stage fine-tunes the 300-epoch anchor for a third of its schedule
+    with tempfile.TemporaryDirectory() as d:
+        paths = write_sweep(["--stage", "qat", "--methods", "QCFS", "--archs", "vgg16_speck", "--Ls", "2",
+                             "--seeds", "42", "--out", d])
+        assert "--epochs=100 " in paths[0].read_text()
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

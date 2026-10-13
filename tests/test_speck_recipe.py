@@ -69,14 +69,19 @@ def test_fold_preserves_the_function():
     net = _float_net()
     x = torch.rand(16, 3, 32, 32)
     calibrate_thresholds(net, x)
-    _warm_stats(net, x)
+    _warm_stats(net, x, n=12)           # at least the depth: each pass settles one more layer's running statistics
+    slot = {}
+    h = net.body[1].register_forward_hook(lambda m, i, o: slot.__setitem__("y", o.detach().clone()))
     with torch.no_grad():
-        before = net(x)
+        before = net(x); y0 = slot["y"]
         fold_norms(net)
-        after = net(x)
+        after = net(x); y1 = slot["y"]
+    h.remove()
     assert not any(isinstance(m, ScaleNorm2d) for m in net.modules())
-    # folding changes float rounding, which can flip an output across one level boundary, never more
-    assert float((before != after).float().mean()) < 0.01
+    # the fold is exact at the normalized output (float rounding only); downstream, a value at a rounding boundary of
+    # a site can flip one level and propagate, so the logits (the output is read, not spiked) agree in their decisions
+    assert torch.allclose(y0, y1, rtol=1e-5, atol=1e-5 * float(y0.abs().max())), float((y0 - y1).abs().max())
+    assert int((before.argmax(1) != after.argmax(1)).sum()) <= 1
 
 
 # ----------------------------------------------------------------------------- integer thresholds from the weights
@@ -267,31 +272,6 @@ def test_switch_keeps_the_anchor_function():
     assert torch.allclose(ya, ys, rtol=1e-4, atol=1e-4 * float(ya.abs().max())), float((ya - ys).abs().max())
 
 
-def test_readout_calibration_removes_output_clipping():
-    # the loss is on the linear logits, so the last threshold gets no gradient; set it from the logits so the
-    # spiking readout's argmax agrees with the logit argmax except for genuine level ties
-    from Models.speck import calibrate_readout, threshold_of
-    torch.manual_seed(0)
-    net = _float_net(L=15)
-    x = torch.rand(32, 3, 32, 32)
-    calibrate_thresholds(net, x)
-    _warm_stats(net, x)
-    acts = [m for m in net.body if threshold_of(m) is not None and not isinstance(m, TiedQATConv2d)]
-    with torch.no_grad():
-        acts[-1].thresh.fill_(1e-3)          # far too small: every class clips to L, the argmax is a tie
-    lam = calibrate_readout(net, [(x, None)])
-    assert lam > 1e-3 and abs(threshold_of(acts[-1]) - lam) < 1e-9
-    pre = []
-    h = acts[-1].register_forward_pre_hook(lambda m, i: pre.append(i[0]))
-    net.eval()
-    out = net(x)
-    h.remove()
-    z = pre[0].flatten(1)
-    assert float(out.max()) <= lam + 1e-6
-    assert float((out == lam).float().sum(1).max()) < out.shape[1]   # no sample has every class at the top level
-    assert float((out.argmax(1) == z.argmax(1)).float().mean()) > 0.5
-
-
 def test_theta_quantile_default_is_max():
     sys.path.insert(0, str(ROOT / "scripts"))
     from train_speck import parse
@@ -315,7 +295,7 @@ def test_relu_anchor_then_joint_qat_smoke():
         q = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
                  "--out-dir", d, "--snn-T", "0", "--theta-from", "weights"], loaders=loaders)
         assert q["args"]["act"] == "relu" and q["tag"].endswith("_qat_relu")
-        assert len(q["thresholds_at_switch"]) == 8 and all(t > 0 for t in q["thresholds_at_switch"])
+        assert len(q["thresholds_at_switch"]) == 7 and all(t > 0 for t in q["thresholds_at_switch"])   # hidden sites
         assert len(q["theta_ints"]) == 8 and "val_acc_before_qat" in q
 
 
@@ -337,6 +317,66 @@ def test_two_stage_runner_smoke(tmp_path=None):
         state = torch.load(q["ckpt"], map_location="cpu", weights_only=False)["state_dict"]
         shell = build_qcfs_equiv_model("vgg8_speck", "if", L=3, k=4, theta_ints=q["theta_ints"])
         shell.load_state_dict(state)  # the QAT checkpoint loads into the deployable, norm-free network
+
+
+def test_qat_record_reads_the_output_layer_as_logits():
+    # the readout is the output layer's logits (no readout threshold, no spiking readout), the test accuracy is
+    # reported for the source ANN (float) and for the represented ANN (the integer reference, exact arithmetic) with
+    # the count of neurons that sit on an exact rounding tie, where the float evaluation and the integer one differ
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    g = torch.Generator().manual_seed(0)
+    data = [(torch.rand(8, 3, 32, 32, generator=g), torch.randint(0, 10, (8,), generator=g)) for _ in range(3)]
+    cal = [torch.randint(0, 16, (3, 32, 32), generator=g) for _ in range(2)]
+    loaders = dict(train=data, val=data[:1], test=data[:1], cal=cal)
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "relu",
+                 "--epochs", "1", "--out-dir", d], loaders=loaders)
+        q = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--init-from", f["ckpt"], "--epochs", "1",
+                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+    assert "readout_threshold_at_switch" not in q and "readout_threshold" not in q["curve"][0]
+    assert "val_acc_linear" not in q["curve"][0]
+    assert 0.0 <= q["test_acc"] <= 100.0 and 0.0 <= q["test_acc_represented"] <= 100.0
+    assert isinstance(q["tied_neurons"], int) and q["tied_neurons"] >= 0 and q["tied_fraction"] >= 0.0
+
+
+def test_represented_accuracy_is_the_integer_reference():
+    # train_speck.represented_accuracy, batched on the loader, equals the per-image integer reference's decisions
+    sys.path.insert(0, str(ROOT / "scripts"))
+    sys.path.insert(0, str(ROOT / "Speck"))
+    from train_speck import represented_accuracy
+    from deploy.layers import layers_from_model
+    from deploy.reference import predict_logits, represented_logits
+    from Models.speck import load_state_dict_compat, set_relu, fold_norms, choose_theta_ints
+    net = build_qcfs_equiv_model("vgg8_speck", "if", L=3, num_classes=10, k=4, norm="bn")
+    init_weights_fixed(net, seed=3)
+    set_quantize(net, False)
+    g = torch.Generator().manual_seed(1)
+    x = torch.randint(0, 16, (6, 3, 32, 32), generator=g).float() / 15
+    y = torch.randint(0, 10, (6,), generator=g)
+    _warm_bn(net, x)
+    fold_norms(net)
+    calibrate_thresholds(net, x)
+    choose_theta_ints(net, q=1.0)
+    set_quantize(net, True)
+    net.eval()
+    r = represented_accuracy(net, [(x, y)], torch.device("cpu"), T=3)
+    layers = layers_from_model(net)
+    preds = [predict_logits(represented_logits(layers, torch.round(x[i] * 15).long(), 3, 4)) for i in range(6)]
+    assert r["acc"] == 100.0 * sum(p == int(t) for p, t in zip(preds, y)) / 6
+    assert r["n"] == 6 and r["tied_neurons"] >= 0 and 0.0 <= r["tied_fraction"] <= 1.0
+
+
+def _warm_bn(net, x, n=3):
+    for m in net.modules():
+        if isinstance(m, nn.BatchNorm2d):
+            m.momentum = 1.0
+    net.train()
+    with torch.no_grad():
+        for _ in range(n):
+            net(x)
+    net.eval()
 
 
 if __name__ == "__main__":

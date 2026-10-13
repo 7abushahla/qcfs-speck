@@ -10,7 +10,8 @@ for p in ("QCFS", "QCFSActQ", "common", "Speck"):
 from deploy.calibrate import calibrate, theta_from_budget  # noqa: E402
 from deploy.encoding import planes_from_image  # noqa: E402
 from deploy.layers import Layer, bias_frames, layers_from_model  # noqa: E402
-from deploy.reference import predict, predict_logits, reference, represented_counts, represented_logits, sum_pool  # noqa: E402
+from deploy.reference import (predict, predict_logits, reference, reference_logits, represented_counts,  # noqa: E402
+                              represented_logits, sum_pool)
 from Models import init_weights_fixed  # noqa: E402
 from Models.speck import ScaleNorm2d, calibrate_thresholds, fold_norms, set_quantize  # noqa: E402
 from qcfs_equiv_models import build_qcfs_equiv_model  # noqa: E402
@@ -105,6 +106,19 @@ def test_represented_logits_are_the_output_layer_window_drive():
     assert z.shape == (3, 1, 1) and z.flatten().tolist() == [4 * 3 + T * 1, -1 * 3 + T * 50, 2 * 3 - T * 3]
     assert predict_logits(z) == 1
     assert predict_logits(torch.tensor([[[7]], [[7]], [[0]]])) == -1       # an exact tie is no decision
+
+
+def test_reference_logits_are_spikes_plus_residual_state():
+    # the ordinary SNN's readout: theta * (output spikes over the window) + (v(T) - v0), from reference()
+    L1 = Layer("c0", torch.tensor([[[[3]], [[2]]]], dtype=torch.long), 10, 5, 1, 0, 1, 1)
+    L2 = Layer("fc", torch.tensor([[[[4]]], [[[-1]]]], dtype=torch.long), 8, 4, 1, 0, 1, 1, bias=torch.tensor([1, -3]))
+    img = torch.tensor([[[1]], [[1]]], dtype=torch.long)
+    T = 5
+    spikes, states, _ = reference([L1, L2], img, T=T, planes=False)
+    z = reference_logits([L1, L2], img, T=T, planes=False)
+    expect = L2.theta * sum(spikes[1]) + (states[1][-1] - L2.v0)
+    assert z.dtype == torch.long and z.tolist() == expect.tolist()
+    assert predict_logits(z) in (0, 1, -1)
 
 
 def test_readout_identity_spikes_plus_residual_state():

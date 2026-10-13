@@ -322,7 +322,7 @@ def parse_args(argv=None):
         a.workers = 0 if a.det else 4
     if a.stage == "qat":                         # the QAT recipe's defaults unless given explicitly
         given = set(argv if argv is not None else __import__("sys").argv[1:])
-        if not any(x.startswith("--epochs") for x in given): a.epochs = 20
+        if not any(x.startswith("--epochs") for x in given): a.epochs = 100
         if not any(x.startswith("--batch-size") for x in given): a.batch_size = 300
         if not any(x.startswith("--lr") for x in given): a.lr = 0.001
     return a

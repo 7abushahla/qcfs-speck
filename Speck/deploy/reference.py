@@ -63,6 +63,14 @@ def predict(spikes_last) -> int:
     return int(winners[0]) if len(winners) == 1 else -1
 
 
+def reference_logits(layers, img, T, k=4, planes=True) -> torch.Tensor:
+    """The ordinary SNN's readout: theta * (the output layer's spikes over the window) + (v(T) - v0), the window drive
+    the output layer received (LongTensor [classes, 1, 1]); exact when no output neuron saturates."""
+    spikes, states, _ = reference(layers, img, T, k, planes)
+    last = layers[-1]
+    return (last.theta * sum(spikes[-1]) + (states[-1][-1] - last.v0)).long()
+
+
 def predict_logits(z: torch.Tensor) -> int:
     """argmax of the integer logits; an exact tie among the top logits is -1 (no decision)."""
     z = z.flatten()

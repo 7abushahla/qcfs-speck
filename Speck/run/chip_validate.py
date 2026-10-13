@@ -22,7 +22,7 @@ import torch
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from deploy.reference import predict  # noqa: E402
+from deploy.reference import predict_logits  # noqa: E402
 from run.chip_backend import ChipBackend  # noqa: E402
 from run.export_layers import load_layers  # noqa: E402
 from run.runner import BarrierError, ReferenceBackend, Runner  # noqa: E402
@@ -82,7 +82,7 @@ def main():
         row = dict(image=i, label=int(labels[i]), spike_mismatch=int(out["spike_mismatch"]),
                    phase_mismatch=int(out["phase_mismatch"]), markers_ok=bool(out["markers_ok"]),
                    dead_spikes=int(out["dead_spikes"]),
-                   prediction=int(predict([torch.as_tensor(c) for c in out["counts"][-1]])),
+                   prediction=int(predict_logits(torch.as_tensor(out["readout"]["logits"]))),
                    phases=len(out["log"]), seconds=round(time.time() - t1, 2),
                    phases_failed=[(p["core"], p["step"], p["phase"]) for p in out["log"] if not p.get("marker_ok", True)][:10],
                    phases_mismatched=[(p["core"], p["step"], p["phase"], p["phase_spike_mismatch"]) for p in out["log"]

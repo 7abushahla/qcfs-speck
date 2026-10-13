@@ -35,11 +35,12 @@ for _p in ("QCFS", "QCFSActQ", "common", "Speck"):
 
 from Models import init_weights_fixed  # noqa: E402
 from Models.speck import (  # noqa: E402
-    calibrate_readout, calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy,
+    calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy,
     load_state_dict_compat, set_relu,
     set_quantize, threshold_of, TiedQATConv2d,
 )
 from deploy.calibrate import calibrate, range_ok, theta_from_budget, theta_from_range  # noqa: E402
+from deploy.encoding import planes_from_image  # noqa: E402
 from deploy.layers import layers_from_model  # noqa: E402
 from qcfs_equiv_models import SPECK_ARCHS, build_qcfs_equiv_model  # noqa: E402
 
@@ -80,12 +81,6 @@ def parse(argv=None):
                          "127-offset rule, kept as the record of why the offset scheme cannot host a trained network")
     ap.add_argument("--cal-n", type=int, default=1000, help="qat: calibration images from cal1000 for the budget rule")
     ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")
-    ap.add_argument("--loss-on", choices=("pre", "out"), default="pre",
-                    help="pre: cross-entropy on the last layer's pre-activation (linear logits, as the wide output of "
-                         "ai8x and the linear QCFS classifier); out: on the spiking readout itself")
-    ap.add_argument("--logit-scale", type=float, default=0.0,
-                    help="train on out * tau / lambda_last (the readout counts at temperature tau); 0 = raw output. "
-                         "Monotonic, so the argmax the chip reads out is unchanged")
     ap.add_argument("--max-steps-per-epoch", type=int, default=None, help="probe runs only")
     ap.add_argument("--snn-T", type=int, default=None, help="qat: SNN evaluation horizon (default L; 0 skips)")
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "results" / "train"))
@@ -124,23 +119,6 @@ def _seed(seed: int, det: bool) -> None:
 
 
 @torch.no_grad()
-def accuracy_linear(model, loader, device) -> float:
-    """Accuracy of argmax z, the last layer's pre-activation, against the readout accuracy of accuracy()."""
-    model.eval()
-    pre = LastPre(model)
-    hit = n = 0
-    try:
-        for x, y in loader:
-            x, y = x.to(device), y.to(device)
-            model(x)
-            hit += int((pre.logits().argmax(1) == y).sum())
-            n += len(y)
-    finally:
-        pre.h.remove()
-    return 100.0 * hit / max(n, 1)
-
-
-@torch.no_grad()
 def accuracy(model, loader, device) -> float:
     model.eval()
     hit = n = 0
@@ -151,36 +129,11 @@ def accuracy(model, loader, device) -> float:
     return 100.0 * hit / max(n, 1)
 
 
-def _logits(model, out, tau: float):
-    """The classifier output is spike-count-like, bounded by the last threshold; rescale it to [0, tau] for the loss."""
-    if not tau:
-        return out
-    return out * (tau / _thresholds(model)[-1])
-
-
-class LastPre:
-    """Captures the input of the final activation, the linear logits z; the readout counts are clip(round(z L/lambda))."""
-
-    def __init__(self, model):
-        acts = [m for m in model.body if threshold_of(m) is not None and not isinstance(m, TiedQATConv2d)]
-        self.z = None
-        self.h = acts[-1].register_forward_pre_hook(self._hook)
-
-    def _hook(self, _m, inp):
-        self.z = inp[0]
-
-    def logits(self):
-        return self.z.flatten(1)
-
-
-def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=print, tau: float = 0.0,
-                 loss_on: str = "pre") -> dict:
+def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=print) -> dict:
     opt = torch.optim.SGD(model.parameters(), lr=lr, momentum=0.9, weight_decay=wd)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(epochs, 1))
     best = dict(val=-1.0, epoch=-1, state=None)
     curve = []
-    pre = LastPre(model) if loss_on == "pre" else None
-    calib = _calib_batches(loaders["train"])
     for ep in range(epochs):
         model.train()
         t0, tot, hit, n, loss_sum = time.time(), 0, 0, 0, 0.0
@@ -188,9 +141,8 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
             if max_steps is not None and step >= max_steps:
                 break
             x, y = x.to(device), y.to(device)
-            out = model(x)
-            logits = pre.logits() if pre is not None else _logits(model, out, tau)
-            loss = nn.functional.cross_entropy(logits, y)
+            out = model(x)                               # the logits: the output layer is read, not spiked
+            loss = nn.functional.cross_entropy(out, y)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
@@ -200,30 +152,13 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
             hit += int((out.argmax(1) == y).sum())
             n += len(y)
         sched.step()
-        lam = calibrate_readout(model, calib)
         val = accuracy(model, loaders["val"], device)
-        val_lin = accuracy_linear(model, loaders["val"], device) if pre is not None else None
-        curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val,
-                          val_acc_linear=val_lin, readout_threshold=lam))
+        curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val))
         log(f"  epoch {ep + 1}/{epochs}  loss {curve[-1]['loss']:.4f}  train {curve[-1]['train_acc']:.2f}  "
-            f"val {val:.2f}" + (f" (linear logits {val_lin:.2f})" if val_lin is not None else "")
-            + f"  ({time.time() - t0:.0f}s)")
+            f"val {val:.2f}  ({time.time() - t0:.0f}s)")
         if val > best["val"]:
             best = dict(val=val, epoch=ep + 1, state={k: v.detach().clone() for k, v in model.state_dict().items()})
     return dict(best=best, curve=curve)
-
-
-def _calib_batches(train_loader, n: int = 4) -> list:
-    """A few training batches, drawn once, for the readout threshold; the validation set is never used for it."""
-    it = iter(train_loader)
-    out = []
-    for _ in range(n):
-        try:
-            x, y = next(it)
-        except StopIteration:
-            break
-        out.append((x, y))
-    return out
 
 
 _COMPACT = ("layer", "theta", "B_cal", "B", "B_static", "feasible_cal", "feasible_static", "state_min",
@@ -238,6 +173,39 @@ def _compact(report: list) -> list:
 
 def _thresholds(model) -> list:
     return [threshold_of(m) for m in model.body if threshold_of(m) is not None and not isinstance(m, TiedQATConv2d)]
+
+
+@torch.no_grad()
+def represented_accuracy(model, loader, device, T: int) -> dict:
+    """The represented ANN on the loader, in exact integer arithmetic (the integer reference, batched): hidden layers
+    count clip(floor((I + T b) / Theta + 1/2), 0, T), the output layer is read as its drive I + T b, the decision is
+    the unique argmax (an exact tie is wrong). tied_neurons counts the hidden neurons whose (I + T b) / Theta + 1/2 is
+    integral, where a floating-point evaluation of the source ANN may round the other way."""
+    layers = [L.to(device) for L in layers_from_model(model)]
+    k = int(model.pixel_bits)
+    hit = n = tied = total = 0
+    for x, y in loader:
+        img = torch.round(x * (2 ** k - 1)).long()
+        h = torch.stack([planes_from_image(im, k) for im in img]).to(device).double() * T
+        for L in layers[:-1]:
+            I = _window_drive(L, h, T)
+            num = 2 * I.round().long() + L.theta                          # a tie: (2 (I + T b) + Theta) mod 2 Theta == 0
+            tied += int((num % (2 * L.theta) == 0).sum())
+            total += num.numel()
+            c = torch.clamp(torch.floor(I / L.theta + 0.5), 0, T)
+            h = torch.nn.functional.avg_pool2d(c, L.pool_after) * L.pool_after ** 2 if L.pool_after > 1 else c
+        z = _window_drive(layers[-1], h, T).round().long().flatten(1)
+        top = z.max(1, keepdim=True).values
+        unique = (z == top).sum(1) == 1
+        hit += int(((z.argmax(1) == y.to(device)) & unique).sum())
+        n += len(y)
+    return dict(acc=100.0 * hit / max(n, 1), n=n, tied_neurons=tied, tied_fraction=tied / max(total, 1))
+
+
+def _window_drive(L, h, T):
+    """The window drive K h + T b of a batch of window counts h ([N, cin, H, W], float64, exact for these ranges)."""
+    return torch.nn.functional.conv2d(h, L.w.double(), stride=L.stride, padding=L.pad) \
+        + T * L.bias.double()[None, :, None, None]
 
 
 def snn_accuracy(model, mode, arch, a, loader, device) -> float:
@@ -310,14 +278,12 @@ def run(argv=None, loaders=None, log=print) -> dict:
         set_quantize(model, True)
         model.to(device)
         rec["init_from"] = str(a.init_from)
-        rec["readout_threshold_at_switch"] = calibrate_readout(model, _calib_batches(loaders["train"]))
         rec["val_acc_before_qat"] = accuracy(model, loaders["val"], device)
         log(f"[{tag}] theta_ints {rec['theta_ints_at_switch']}  val before fine-tuning {rec['val_acc_before_qat']:.2f}")
         start = {k: v.detach().clone() for k, v in model.state_dict().items()}
 
     log(f"[{tag}] {a.epochs} epochs at lr {a.lr} on {device}")
-    res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log, a.logit_scale,
-                       a.loss_on)
+    res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log)
     best = res["best"]
     if a.stage == "qat" and best["val"] < rec["val_acc_before_qat"]:
         best = dict(val=rec["val_acc_before_qat"], epoch=0, state=start)
@@ -328,6 +294,9 @@ def run(argv=None, loaders=None, log=print) -> dict:
                test_acc=accuracy(model, loaders["test"], device), thresholds=_thresholds(model))
     if a.stage == "qat":
         rec["occupancy"] = integer_occupancy(model)
+        rep_ = represented_accuracy(model, loaders["test"], device, T=a.L)        # the represented ANN, exact arithmetic
+        rec.update(test_acc_represented=rep_["acc"], tied_neurons=rep_["tied_neurons"],
+                   tied_fraction=rep_["tied_fraction"])
         report = calibrate(layers_from_model(model), loaders["cal"], T=a.L, k=a.k, device=device)   # the fine-tuned integers
         rec["calibration"] = _compact(report)
         rec["feasible"] = all(r["feasible_cal"] for r in report)        # the former offset criterion, as a record
@@ -343,6 +312,8 @@ def run(argv=None, loaders=None, log=print) -> dict:
     rec["ckpt"] = str(ckpt)
     (out_dir / f"{tag}.json").write_text(json.dumps(rec, indent=1))
     log(f"[{tag}] best val {rec['best_val_acc']:.2f} (epoch {rec['best_epoch']}), test {rec['test_acc']:.2f}"
+        + (f" (represented {rec['test_acc_represented']:.2f}, tied neurons {rec['tied_fraction'] * 100:.3f} %)"
+           if "test_acc_represented" in rec else "")
         + (f", SNN T={a.snn_T} {rec['test_snn_acc']:.2f}" if "test_snn_acc" in rec else "") + f" -> {ckpt}")
     return rec
 
