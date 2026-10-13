@@ -173,7 +173,7 @@ def test_paired_realizations_identical_through_the_recipe():
 def test_reference_norm_is_ordinary_batch_norm():
     # the reference float network keeps batch norm's mean and bias: it measures what the Speck constraint costs
     net = build_qcfs_equiv_model("vgg8_speck", "if", L=15, k=4, norm="bn")
-    assert sum(isinstance(m, nn.BatchNorm2d) for m in net.modules()) == 8
+    assert sum(isinstance(m, nn.BatchNorm2d) for m in net.modules()) == 6     # the six convolutions; fc1, fc2 a bias
     assert not any(isinstance(m, ScaleNorm2d) for m in net.modules())
     net(torch.rand(2, 3, 32, 32)).sum().backward()
 
@@ -235,6 +235,36 @@ def test_qat_stage_accepts_a_batch_norm_anchor():
         assert any(o["bias_max_abs"] > 0 for o in q["occupancy"])         # the folded shift reached the integers
         state = torch.load(q["ckpt"], map_location="cpu", weights_only=False)["state_dict"]
         assert any(k.endswith(".bias_f") for k in state)
+
+
+def test_switch_keeps_the_anchor_function():
+    # the switch folds the anchor's running statistics, as ai8x fuses batch norm before collecting statistics; the
+    # threshold calibration must not replace them with one batch's statistics first
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    from Models.speck import load_state_dict_compat, set_relu
+    g = torch.Generator().manual_seed(0)
+    data = [(torch.rand(8, 3, 32, 32, generator=g), torch.randint(0, 10, (8,), generator=g)) for _ in range(3)]
+    cal = [torch.randint(0, 16, (3, 32, 32), generator=g) for _ in range(2)]
+    loaders = dict(train=data, val=data[:1], test=data[:1], cal=cal)
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "float", "--norm", "bn", "--act", "relu",
+                 "--epochs", "1", "--out-dir", d], loaders=loaders)
+        q = run(["--arch", "vgg8_speck", "--L", "15", "--stage", "qat", "--init-from", f["ckpt"], "--epochs", "0",
+                 "--out-dir", d, "--snn-T", "0", "--theta-from", "weights"], loaders=loaders)
+        anchor = build_qcfs_equiv_model("vgg8_speck", "if", L=15, num_classes=10, k=4, norm="bn")
+        load_state_dict_compat(anchor, torch.load(f["ckpt"], map_location="cpu", weights_only=False)["state_dict"])
+        switched = build_qcfs_equiv_model("vgg8_speck", "if", L=15, k=4, theta_ints=q["theta_ints"])
+        switched.load_state_dict(torch.load(q["ckpt"], map_location="cpu", weights_only=False)["state_dict"])
+    for net in (anchor, switched):
+        set_quantize(net, False)
+        set_relu(net, True)
+        net.eval()
+    x = data[0][0]
+    with torch.no_grad():
+        ya, ys = anchor(x), switched(x)
+    assert torch.allclose(ya, ys, rtol=1e-4, atol=1e-4 * float(ya.abs().max())), float((ya - ys).abs().max())
 
 
 def test_readout_calibration_removes_output_clipping():

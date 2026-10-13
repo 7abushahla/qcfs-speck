@@ -287,12 +287,15 @@ def run(argv=None, loaders=None, log=print) -> dict:
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
         load_state_dict_compat(model, ck["state_dict"])
         set_quantize(model, False)
+        # the ai8x order: batch norm is folded with the anchor's running statistics first (fuse_bn_layers before
+        # pre_qat), so the calibration below measures the anchor's own function and cannot overwrite them with one
+        # batch's statistics (calibrate_thresholds normalizes with batch statistics, which the float stage needs)
+        fold_norms(model)
         if a.act == "relu":
-            # the ai8x order: the activation ranges come from the float anchor's activation statistics at the
-            # switch (calibration), then weights and activations are quantized together and lambda is learned
+            # the activation ranges come from the float anchor's activation statistics at the switch (calibration),
+            # then weights and activations are quantized together and lambda is learned
             x0, _ = next(iter(loaders["train"]))
             rec["thresholds_at_switch"] = calibrate_thresholds(model, x0)
-        fold_norms(model)
         if a.theta_from == "budget":
             rec["theta_ints_at_switch"], report = theta_from_budget(model, loaders["cal"], T=a.L, k=a.k, device=device)
             rec["calibration_at_switch"] = _compact(report)
