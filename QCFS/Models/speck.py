@@ -326,9 +326,11 @@ def fold_norms(model: nn.Module) -> nn.Module:
 
 def load_state_dict_compat(model: nn.Module, state_dict: dict) -> None:
     """Strict load, except that a checkpoint written before the layers carried a bias may omit the bias_f entries,
-    which then stay at zero."""
+    which then stay at zero, and one written when the output layer still carried an IF may bring its threshold."""
     missing, unexpected = model.load_state_dict(state_dict, strict=False)
     missing = [k for k in missing if not k.endswith(".bias_f")]
+    last = f"body.{len(model.body) - 1}."
+    unexpected = [k for k in unexpected if not (k.startswith(last) and k.endswith(".thresh"))]   # the old output IF
     if missing or unexpected:
         raise RuntimeError(f"state dict mismatch: missing {missing}, unexpected {unexpected}")
 
@@ -423,7 +425,9 @@ class SpeckVGG(nn.Module):
                 slot = ScaleNorm2d(cout)
             else:
                 slot = nn.Identity()
-            mods.extend([conv, slot, make_act(L, thresh)])
+            # the output layer is read, not spiked (its logits are read on the device as theta c + u(T) - theta/2,
+            # the accumulated linear readout of conversion work), so no activation follows it
+            mods.extend([conv, slot, nn.Identity() if last else make_act(L, thresh)])
             if dropout and not last:
                 mods.append(nn.Dropout(dropout))
             specs.append(dict(name=name, cin=cin, cout=cout, k=ksize, stride=1, pad=pad, in_hw=hw, out_hw=out_hw,

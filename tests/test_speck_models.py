@@ -127,7 +127,7 @@ def test_calibration_sets_thresholds_from_data():
     net = _net("vgg8_speck", L=3)
     init_weights_fixed(net, seed=42)
     th = calibrate_thresholds(net, torch.rand(16, 3, 32, 32))
-    assert len(th) == 8 and all(0 < t < 8.0 for t in th), th
+    assert len(th) == 7 and all(0 < t < 8.0 for t in th), th      # the hidden sites; the output layer has none
     assert all(m.quantize for m in net.modules() if isinstance(m, TiedQATConv2d))  # restored after the float pass
 
 
@@ -182,3 +182,28 @@ def test_bias_is_deliverable_by_frames():
         x = torch.zeros(1, 2, ksize + 2 * (1 - pad), ksize + 2 * (1 - pad))
         y = conv(x)                                               # zero input: the output is the quantized bias
         assert torch.allclose(y[0, :, 0, 0], torch.tensor([float(v) for v in b]))
+
+
+def test_output_layer_is_read_not_spiked():
+    # the deployment networks end in the output convolution with no activation: its output is the logits (read on the
+    # device as theta c + u(T) - theta/2); a checkpoint written when the output layer still carried an IF loads
+    import torch.nn as nn
+    from Models.speck import load_state_dict_compat, set_quantize, set_relu, set_tied_units
+    from qcfs_equiv_models import build_qcfs_equiv_model
+    for arch, n_layers in (("vgg9fc_speck", 9), ("vgg16_speck", 16), ("vgg8_speck", 8)):
+        net = build_qcfs_equiv_model(arch, "if", L=4, num_classes=10, k=5, norm="bn")
+        convs = [i for i, m in enumerate(net.body) if isinstance(m, TiedQATConv2d)]
+        assert len(convs) == n_layers and isinstance(net.body[-1], nn.Identity), arch
+        acts = [m for m in net.body if threshold_of(m) is not None and not isinstance(m, TiedQATConv2d)]
+        assert len(acts) == n_layers - 1, arch
+        set_tied_units(net)
+        assert net.body[convs[-1]].thresh_out == 1.0
+        assert len(net.layer_specs()) == n_layers
+        set_quantize(net, False)                                       # the float stage: ReLU sites, float weights
+        set_relu(net, True)
+        y = net(torch.rand(2, 3, 32, 32))
+        assert y.shape == (2, 10) and bool((y < 0).any()), "the logits are not clipped at zero"
+    net = build_qcfs_equiv_model("vgg8_speck", "if", L=4, num_classes=10, k=5, norm="bn")
+    sd = dict(net.state_dict())
+    sd[f"body.{len(net.body) - 1}.thresh"] = torch.tensor([7.0])          # the old output IF's threshold
+    load_state_dict_compat(net, sd)
