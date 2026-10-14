@@ -83,11 +83,21 @@ def parse(argv=None):
     ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")
     ap.add_argument("--max-steps-per-epoch", type=int, default=None, help="probe runs only")
     ap.add_argument("--snn-T", type=int, default=None, help="qat: SNN evaluation horizon (default L; 0 skips)")
+    ap.add_argument("--first-int8", action="store_true",
+                    help="qat ablation: first-layer integers in +-127 (pixels delivered as repeated events, q events "
+                         "of weight w per step) instead of the bit-plane bound 127 // 2^(k-1)")
+    ap.add_argument("--act-only", action="store_true",
+                    help="qat ablation: quantize the activations only; weights and biases stay float in the source "
+                         "ANN and its SNN (no integer network, no represented ANN)")
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "results" / "train"))
     ap.add_argument("--data-root", default=None)
     a = ap.parse_args(argv)
     if a.stage == "qat" and not a.init_from:
         ap.error("--stage qat needs --init-from <float checkpoint>")
+    if (a.first_int8 or a.act_only) and a.stage != "qat":
+        ap.error("--first-int8 and --act-only are QAT-stage ablations")
+    if a.first_int8 and a.act_only:
+        ap.error("--first-int8 and --act-only are separate ablations")
     if a.stage == "qat" and a.k == 0:
         ap.error("--k 0 (float input) is a float-stage reference only; the QAT stage needs k >= 1")
     if a.stage == "qat":
@@ -176,17 +186,18 @@ def _thresholds(model) -> list:
 
 
 @torch.no_grad()
-def represented_accuracy(model, loader, device, T: int) -> dict:
+def represented_accuracy(model, loader, device, T: int, planes: bool = True) -> dict:
     """The represented ANN on the loader, in exact integer arithmetic (the integer reference, batched): hidden layers
     count clip(floor((I + T b) / Theta + 1/2), 0, T), the output layer is read as its drive I + T b, the decision is
     the unique argmax (an exact tie is wrong). tied_neurons counts the hidden neurons whose (I + T b) / Theta + 1/2 is
-    integral, where a floating-point evaluation of the source ANN may round the other way."""
-    layers = [L.to(device) for L in layers_from_model(model)]
+    integral, where a floating-point evaluation of the source ANN may round the other way. planes=False feeds the
+    integer pixels to an unfolded first layer (repeated-event delivery, the --first-int8 ablation)."""
+    layers = [L.to(device) for L in layers_from_model(model, planes=planes)]
     k = int(model.pixel_bits)
     hit = n = tied = total = 0
     for x, y in loader:
         img = torch.round(x * (2 ** k - 1)).long()
-        h = torch.stack([planes_from_image(im, k) for im in img]).to(device).double() * T
+        h = (torch.stack([planes_from_image(im, k) for im in img]) if planes else img).to(device).double() * T
         for L in layers[:-1]:
             I = _window_drive(L, h, T)
             num = 2 * I.round().long() + L.theta                          # a tie: (2 (I + T b) + Theta) mod 2 Theta == 0
@@ -208,6 +219,14 @@ def _window_drive(L, h, T):
         + T * L.bias.double()[None, :, None, None]
 
 
+def _carry_quantize(src, snn) -> None:
+    """The SNN shell is rebuilt from the state dict, where the quantize switch is not stored; copy it across."""
+    q = next(m.quantize for m in src.modules() if isinstance(m, TiedQATConv2d))
+    for m in snn.modules():
+        if isinstance(m, TiedQATConv2d):
+            m.quantize = q
+
+
 def snn_accuracy(model, mode, arch, a, loader, device) -> float:
     """Converted SNN at horizon T on the tied float weights; QCFSActQ models are staged into the IF shell first."""
     from qcfs_snn_pipeline import align_matched_checkpoint_into_if, canonical_snn_from_if_model
@@ -217,6 +236,7 @@ def snn_accuracy(model, mode, arch, a, loader, device) -> float:
         m = build_qcfs_equiv_model(arch, "if", L=a.L, k=a.k, theta_ints=model.speck_kwargs["theta_ints"])
         align_matched_checkpoint_into_if(model.cpu(), m)
     snn = canonical_snn_from_if_model(m.cpu().eval(), device, arch=arch)
+    _carry_quantize(model, snn)
     accs = eval_snn_sj(loader, snn, device, sim_len=a.snn_T)
     return round(float(accs[-1]) * 100, 4)
 
@@ -255,6 +275,12 @@ def run(argv=None, loaders=None, log=print) -> dict:
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
         load_state_dict_compat(model, ck["state_dict"])
         set_quantize(model, False)
+        if a.first_int8:                        # after loading: the anchor's buffer holds the bit-plane bound
+            first = next(m for m in model.body if isinstance(m, TiedQATConv2d))
+            first.max_int = 127
+            model._specs[0]["max_int"] = 127
+        rec["first_layer_delivery"] = "repeated_events" if a.first_int8 else "bit_planes"
+        rec["weights"] = "float" if a.act_only else "int8"
         # the ai8x order: batch norm is folded with the anchor's running statistics first (fuse_bn_layers before
         # pre_qat), so the calibration below measures the anchor's own function and cannot overwrite them with one
         # batch's statistics (calibrate_thresholds normalizes with batch statistics, which the float stage needs)
@@ -275,7 +301,7 @@ def run(argv=None, loaders=None, log=print) -> dict:
         else:
             rec["theta_ints_at_switch"] = choose_theta_ints(model, q=a.theta_quantile, cap=a.theta_cap,
                                                             adapt=not a.fixed_theta)
-        set_quantize(model, True)
+        set_quantize(model, not a.act_only)
         model.to(device)
         rec["init_from"] = str(a.init_from)
         rec["val_acc_before_qat"] = accuracy(model, loaders["val"], device)
@@ -292,11 +318,13 @@ def run(argv=None, loaders=None, log=print) -> dict:
         rec["theta_ints"] = freeze_theta_ints(model)  # the loaded buffers hold the selected epoch's values
     rec.update(best_val_acc=best["val"], best_epoch=best["epoch"], curve=res["curve"],
                test_acc=accuracy(model, loaders["test"], device), thresholds=_thresholds(model))
-    if a.stage == "qat":
+    if a.stage == "qat" and not a.act_only:
         rec["occupancy"] = integer_occupancy(model)
-        rep_ = represented_accuracy(model, loaders["test"], device, T=a.L)        # the represented ANN, exact arithmetic
+        rep_ = represented_accuracy(model, loaders["test"], device, T=a.L,      # the represented ANN, exact arithmetic
+                                    planes=not a.first_int8)
         rec.update(test_acc_represented=rep_["acc"], tied_neurons=rep_["tied_neurons"],
                    tied_fraction=rep_["tied_fraction"])
+    if a.stage == "qat" and not (a.act_only or a.first_int8):     # the state ranges of the bit-plane deployment
         report = calibrate(layers_from_model(model), loaders["cal"], T=a.L, k=a.k, device=device)   # the fine-tuned integers
         rec["calibration"] = _compact(report)
         rec["feasible"] = all(r["feasible_cal"] for r in report)        # the former offset criterion, as a record
@@ -304,6 +332,7 @@ def run(argv=None, loaders=None, log=print) -> dict:
         rec["range_ok"] = range_ok(report)                               # the condition under threshold scheduling
         log(f"[{tag}] states max {[r['state_max'] for r in report]}  min {[r['state_min'] for r in report]}  "
             f"within int16 {rec['range_ok']}")
+    if a.stage == "qat":
         if a.snn_T:
             rec["test_snn_acc"] = snn_accuracy(model, a.mode, a.arch, a, loaders["test"], device)
     rec["elapsed_s"] = round(time.time() - t0, 1)

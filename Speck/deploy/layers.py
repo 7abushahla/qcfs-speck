@@ -107,8 +107,9 @@ def _integer_bias(conv, cout: int) -> torch.Tensor:
     return torch.as_tensor(b).detach().cpu().long().flatten()
 
 
-def layers_from_model(model) -> list:
-    """Integer layers of a SpeckVGG (QCFS or QCFSActQ realization) from its current thresholds and theta_ints."""
+def layers_from_model(model, planes: bool = True) -> list:
+    """Integer layers of a SpeckVGG (QCFS or QCFSActQ realization) from its current thresholds and theta_ints.
+    planes=False leaves the first layer unfolded, for an input of integer pixels per step (repeated events)."""
     from Models.speck import TiedQATConv2d, set_tied_units
     set_tied_units(model)
     k = int(model.pixel_bits)
@@ -116,7 +117,7 @@ def layers_from_model(model) -> list:
     layers = []
     for i, (spec, conv) in enumerate(zip(model.layer_specs(), convs)):
         w = conv.integer_weights().cpu()
-        if i == 0:
+        if i == 0 and planes:
             w = fold_first_layer(w, k)
         theta = conv.theta_int
         bias = _integer_bias(conv, int(w.shape[0]))

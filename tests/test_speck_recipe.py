@@ -379,6 +379,79 @@ def _warm_bn(net, x, n=3):
     net.eval()
 
 
+def _two_stage(extra_qat, L="3", snn_T="0"):
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    g = torch.Generator().manual_seed(0)
+    data = [(torch.rand(8, 3, 32, 32, generator=g), torch.randint(0, 10, (8,), generator=g)) for _ in range(3)]
+    cal = [torch.randint(0, 16, (3, 32, 32), generator=g) for _ in range(2)]
+    loaders = dict(train=data, val=data[:1], test=data[:1], cal=cal)
+    d = tempfile.mkdtemp()
+    f = run(["--arch", "vgg8_speck", "--L", L, "--stage", "float", "--norm", "bn", "--act", "relu",
+             "--epochs", "1", "--out-dir", d], loaders=loaders)
+    q = run(["--arch", "vgg8_speck", "--L", L, "--stage", "qat", "--init-from", f["ckpt"], "--epochs", "1",
+             "--out-dir", d, "--snn-T", snn_T] + extra_qat, loaders=loaders)
+    return q, torch.load(q["ckpt"], map_location="cpu", weights_only=False)["state_dict"]
+
+
+def test_first_int8_ablation_trains_the_first_layer_at_full_range():
+    # --first-int8: the first layer's integers span +-127 (delivered as repeated events, not bit planes), the
+    # represented ANN is evaluated on the integer pixels; the other layers are unchanged
+    q, state = _two_stage(["--first-int8"])
+    assert q["args"]["first_int8"] and int(state["body.0._max_int"]) == 127
+    assert q["occupancy"][0]["max_int"] == 127 and q["occupancy"][0]["max_abs"] > 127 // 2 ** 3
+    assert "test_acc_represented" in q and q["first_layer_delivery"] == "repeated_events"
+
+
+def test_act_only_ablation_leaves_the_weights_float():
+    # --act-only: the activations are quantized (QCFS at L) and the weights and biases stay float, in the source ANN
+    # and in its SNN; no integer network exists, so no represented ANN is reported
+    q, state = _two_stage(["--act-only"], snn_T="3")
+    assert q["args"]["act_only"] and q["weights"] == "float"
+    assert "test_acc_represented" not in q and "test_snn_acc" in q
+
+
+def test_snn_shell_carries_float_weights():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import _carry_quantize
+    from qcfs_snn_pipeline import canonical_snn_from_if_model
+    net = build_qcfs_equiv_model("vgg8_speck", "if", L=3, num_classes=10, k=4, norm="bn")
+    set_quantize(net, False)
+    snn = canonical_snn_from_if_model(net.eval(), torch.device("cpu"), arch="vgg8_speck")
+    assert all(m.quantize for m in snn.modules() if isinstance(m, TiedQATConv2d))     # the shell defaults to True
+    _carry_quantize(net, snn)
+    assert not any(m.quantize for m in snn.modules() if isinstance(m, TiedQATConv2d))
+
+
+def test_represented_accuracy_on_integer_pixels_matches_the_reference():
+    # planes=False: the first layer takes the integer pixel q per step (repeated events), unfolded
+    sys.path.insert(0, str(ROOT / "scripts"))
+    sys.path.insert(0, str(ROOT / "Speck"))
+    from train_speck import represented_accuracy
+    from deploy.layers import layers_from_model
+    from deploy.reference import predict_logits, represented_logits
+    net = build_qcfs_equiv_model("vgg8_speck", "if", L=3, num_classes=10, k=4, norm="bn")
+    init_weights_fixed(net, seed=3)
+    set_quantize(net, False)
+    g = torch.Generator().manual_seed(1)
+    x = torch.randint(0, 16, (6, 3, 32, 32), generator=g).float() / 15
+    y = torch.randint(0, 10, (6,), generator=g)
+    _warm_bn(net, x)
+    fold_norms(net)
+    calibrate_thresholds(net, x)
+    net.body[0].max_int = 127
+    choose_theta_ints(net, q=1.0)
+    set_quantize(net, True)
+    net.eval()
+    assert int(net.body[0].integer_weights().abs().max()) > 15         # beyond what bit planes can carry at k = 4
+    r = represented_accuracy(net, [(x, y)], torch.device("cpu"), T=3, planes=False)
+    layers = layers_from_model(net, planes=False)
+    preds = [predict_logits(represented_logits(layers, torch.round(x[i] * 15).long(), 3, 4, planes=False))
+             for i in range(6)]
+    assert r["acc"] == 100.0 * sum(p == int(t) for p, t in zip(preds, y)) / 6
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
