@@ -329,3 +329,22 @@ def test_batched_calibration_equals_the_sequential_trace():
                         "floor_margin", "sat_margin", "feasible_cal"):
                 assert a[key] == b[key], (dev, a["layer"], key, a[key], b[key])
             assert a["at_image_step"] == b["at_image_step"], (dev, a["layer"], a["at_image_step"], b["at_image_step"])
+
+
+def test_uneven_profile_layer_zero_is_exact_and_deeper_layers_are_counted():
+    # layer 0 sees the constant input, so its step-schedule window count equals the represented count; deeper layers
+    # may differ (the uneven error); every difference is counted with its sign, and the decisions are compared
+    from deploy.uneven import accumulate, uneven_profile
+    net = _trained_like_net()
+    layers = layers_from_model(net)
+    g = torch.Generator().manual_seed(2)
+    imgs = [torch.randint(0, 16, (3, 32, 32), generator=g) for _ in range(2)]
+    profiles = [uneven_profile(layers, im, 3, 4) for im in imgs]
+    for p in profiles:
+        assert p["layers"][0]["diff"] == 0
+        for r in p["layers"]:
+            assert r["diff"] == r["over"] + r["under"] and r["abs_sum"] >= r["diff"]
+        assert len(p["boundary"]) == len(layers) and all(0.0 <= b <= 1.0 for b in p["boundary"])
+    tot = accumulate(profiles, [0, 1])
+    assert tot["images"] == 2 and tot["layers"][0]["diff_frac"] == 0.0
+    assert 0 <= tot["agree"] <= 2 and 0 <= tot["correct_step"] <= 2
