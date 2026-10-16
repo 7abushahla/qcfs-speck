@@ -111,7 +111,7 @@ def parse(argv=None):
     if a.lr is None:
         a.lr = 0.1 if a.stage == "float" else 0.003
     if a.snn_T is None:
-        a.snn_T = a.L
+        a.snn_T = a.L if a.stage == "qat" else 0      # the float stage records an SNN only when asked
     if a.stage == "qat" and a.theta_from in ("budget", "range"):
         a.fixed_theta = True                     # the cap sets theta_int; adapting it would refill int8
     return a
@@ -339,6 +339,11 @@ def run(argv=None, loaders=None, log=print) -> dict:
     ckpt = out_dir / f"{tag}.pth"
     torch.save(dict(state_dict=model.state_dict(), record={k: v for k, v in rec.items() if k != "curve"}), ckpt)
     rec["ckpt"] = str(ckpt)
+    if a.stage == "float" and a.act == "qcfs" and a.snn_T:
+        # the from-scratch QCFS reference: the ordinary SNN on the float weights, batch norm folded for this
+        # evaluation only (the saved anchor keeps it); the SNN shell is rebuilt without normalization slots
+        fold_norms(model)
+        rec["test_snn_acc"] = snn_accuracy(model, a.mode, a.arch, a, loaders["test"], device)
     (out_dir / f"{tag}.json").write_text(json.dumps(rec, indent=1))
     log(f"[{tag}] best val {rec['best_val_acc']:.2f} (epoch {rec['best_epoch']}), test {rec['test_acc']:.2f}"
         + (f" (represented {rec['test_acc_represented']:.2f}, tied neurons {rec['tied_fraction'] * 100:.3f} %)"

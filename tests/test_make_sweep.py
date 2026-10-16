@@ -147,6 +147,19 @@ def test_qat_default_epochs_is_100():
         assert "--epochs=100 " in paths[0].read_text()
 
 
+def test_float_stage_act_qcfs_names_the_qcfs_anchor():
+    # --act qcfs on the float stage: the from-scratch QCFS reference, trained at --anchor-L with the activation
+    # quantized from epoch one; the file name carries no _relu suffix, and the job passes --snn-T
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        paths = write_sweep(["--stage", "float", "--methods", "QCFS", "--archs", "vgg16_speck", "--seeds", "42",
+                             "--k", "5", "--anchor-L", "2", "--act", "qcfs", "--snn-T", "2", "--out", d,
+                             "--name", "t"])
+        text = paths[0].read_text()
+        assert "--act=qcfs" in text and "--snn-T=2" in text and "--L=2" in text
+        assert "_L2_k5_s42_float_bnref.pth" in text and "_relu" not in text
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -196,7 +196,7 @@ fi
 
 ARM_FLOAT = """
 # ---------------------------------------------------------------- arm {index}/{total}
-OUTP="{anchor_dir}/{arch}_if_L{anchor_L}_k{k}_s{seed}_float_bnref_relu.pth"
+OUTP="{anchor_dir}/{arch}_if_L{anchor_L}_k{k}_s{seed}_float_bnref{act_suffix}.pth"
 if [[ -f "$OUTP" ]]; then
     echo "[skip] {tag}: $OUTP exists"; DONE+=("{tag}")
 else
@@ -209,7 +209,7 @@ else
         --k={k} \\
         --seed={seed} \\
         --stage=float \\
-        --act=relu \\
+        --act={act} \\
         --norm=bn \\
         --epochs={epochs} \\
         --batch-size={batch_size} \\
@@ -253,7 +253,8 @@ def render_job(arms, *, job_name, time, mem, cpus, env, epochs, batch_size, lr, 
             text += ARM_FLOAT.format(index=i, total=len(arms), tag=a.tag, arch=a.arch, seed=a.seed, epochs=epochs,
                                      batch_size=batch_size, lr=lr, wd=wd, workers=workers,
                                      optional=optional.replace("\n    ", "\n        "),
-                                     k=a.k, **{n: qat[n] for n in ("anchor_dir", "anchor_L")})
+                                     k=a.k, act=qat["act"], act_suffix="_relu" if qat["act"] == "relu" else "",
+                                     **{n: qat[n] for n in ("anchor_dir", "anchor_L")})
         elif stage == "qat":
             text += ARM_QAT.format(index=i, total=len(arms), tag=a.tag, mode=QAT_MODE[a.method], arch=a.arch,
                                    seed=a.seed, L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd,
@@ -287,6 +288,9 @@ def parse_args(argv=None):
     p.add_argument("--anchor-dir", default="results/anchors300-bias-head", help="float/qat: folder of the float anchors (300 epochs, batch 300, batch norm after the convolutions, plain bias on the classifier as in the software VGG-16)")
     p.add_argument("--anchor-L", type=int, default=15, help="qat: the L in the anchors' file names")
     p.add_argument("--k", type=int, default=4, help="qat: pixel bits")
+    p.add_argument("--act", choices=("relu", "qcfs"), default="relu",
+                   help="float stage: relu (the anchor) or qcfs (the from-scratch QCFS reference at --anchor-L)")
+    p.add_argument("--snn-T", type=int, default=None, help="float stage with --act qcfs: record the SNN at this T")
     p.add_argument("--Ks", default=None, help="float stage: comma list of pixel bits, one arm per k (0 = float input)")
     p.add_argument("--theta-from", default="weights", help="qat: train_speck.py --theta-from (the recipe: weights)")
     p.add_argument("--out-dir", default="results/matrix", help="qat: where the result JSON and .pth go")
@@ -320,6 +324,8 @@ def parse_args(argv=None):
         p.error("--group-size must be at least 1")
     if a.workers is None:
         a.workers = 0 if a.det else 4
+    if a.snn_T is not None:
+        a.extra = (a.extra + f" --snn-T={a.snn_T}").strip()
     if a.stage == "qat":                         # the QAT recipe's defaults unless given explicitly
         given = set(argv if argv is not None else __import__("sys").argv[1:])
         if not any(x.startswith("--epochs") for x in given): a.epochs = 100
@@ -350,7 +356,7 @@ def write_sweep(argv=None) -> list[Path]:
                                    epochs=a.epochs, batch_size=a.batch_size, lr=a.lr, wd=a.wd,
                                    workers=a.workers, det=a.det, results_tag=a.results_tag, extra=a.extra,
                                    stage=a.stage, qat=dict(anchor_dir=a.anchor_dir, anchor_L=a.anchor_L, k=a.k,
-                                                           theta_from=a.theta_from, out_dir=a.out_dir)))
+                                                           theta_from=a.theta_from, out_dir=a.out_dir, act=a.act)))
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         paths.append(path)
     try:

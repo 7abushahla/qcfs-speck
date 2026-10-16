@@ -452,6 +452,23 @@ def test_represented_accuracy_on_integer_pixels_matches_the_reference():
     assert r["acc"] == 100.0 * sum(p == int(t) for p, t in zip(preds, y)) / 6
 
 
+def test_float_stage_with_qcfs_activation_records_the_snn():
+    # the from-scratch QCFS reference (float weights, the activation quantized from epoch one): --snn-T records the
+    # ordinary SNN at T on the trained network, with batch norm folded only for that evaluation
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    g = torch.Generator().manual_seed(0)
+    data = [(torch.rand(8, 3, 32, 32, generator=g), torch.randint(0, 10, (8,), generator=g)) for _ in range(3)]
+    loaders = dict(train=data, val=data[:1], test=data[:1])
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                 "--epochs", "1", "--out-dir", d, "--snn-T", "3"], loaders=loaders)
+        assert "test_snn_acc" in f and 0.0 <= f["test_snn_acc"] <= 100.0
+        state = torch.load(f["ckpt"], map_location="cpu", weights_only=False)["state_dict"]
+        assert any("running_mean" in k for k in state)          # the saved anchor keeps its batch norm
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
