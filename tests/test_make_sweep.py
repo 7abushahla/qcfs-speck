@@ -160,6 +160,30 @@ def test_float_stage_act_qcfs_names_the_qcfs_anchor():
         assert "_L2_k5_s42_float_bnref.pth" in text and "_relu" not in text
 
 
+def test_float_stage_act_qcfs_trains_one_anchor_per_L():
+    # stage 1 of the recipe: the QCFS anchor is trained at the L it serves, so --Ls gives one arm per L
+    with tempfile.TemporaryDirectory() as d:
+        paths = write_sweep(["--stage", "float", "--methods", "QCFS", "--archs", "vgg16_speck", "--seeds", "42",
+                             "--k", "5", "--Ls", "2,4", "--act", "qcfs", "--out", d, "--name", "t"])
+        texts = [p.read_text() for p in paths]
+        assert len(texts) == 2
+        assert "--L=2 " in texts[0] and "vgg16_speck_if_L2_k5_s42_float_bnref.pth" in texts[0]
+        assert "--L=4 " in texts[1] and "vgg16_speck_if_L4_k5_s42_float_bnref.pth" in texts[1]
+        assert not any("_relu" in t for t in texts)
+
+
+def test_qat_stage_starts_from_the_qcfs_anchor_of_the_same_L():
+    # stage 2 of the recipe: the joint QAT fine-tune from the QCFS anchor trained at that L
+    with tempfile.TemporaryDirectory() as d:
+        paths = write_sweep(["--stage", "qat", "--methods", "QCFS", "--archs", "vgg16_speck", "--Ls", "4",
+                             "--seeds", "42", "--k", "5", "--act", "qcfs", "--anchor-dir", "results/qcfs-scratch",
+                             "--out-dir", "results/s2", "--out", d, "--name", "t"])
+        text = paths[0].read_text()
+        assert 'INIT="results/qcfs-scratch/vgg16_speck_if_L4_k5_s42_float_bnref.pth"' in text
+        assert 'OUTJ="results/s2/vgg16_speck_if_L4_k5_s42_qat_bnref.json"' in text
+        assert "_relu" not in text and "--L=4 " in text
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

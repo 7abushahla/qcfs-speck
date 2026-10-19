@@ -163,8 +163,8 @@ fi
 
 ARM_QAT = """
 # ---------------------------------------------------------------- arm {index}/{total}
-INIT="{anchor_dir}/{arch}_if_L{anchor_L}_k{k}_s{seed}_float_bnref_relu.pth"
-OUTJ="{out_dir}/{arch}_{mode}_L{L}_k{k}_s{seed}_qat_bnref_relu.json"
+INIT="{anchor_dir}/{arch}_if_L{init_L}_k{k}_s{seed}_float_bnref{act_suffix}.pth"
+OUTJ="{out_dir}/{arch}_{mode}_L{L}_k{k}_s{seed}_qat_bnref{act_suffix}.json"
 if [[ -f "$OUTJ" ]]; then
     echo "[skip] {tag}: $OUTJ exists"; DONE+=("{tag}")
 elif [[ ! -f "$INIT" ]]; then
@@ -196,7 +196,7 @@ fi
 
 ARM_FLOAT = """
 # ---------------------------------------------------------------- arm {index}/{total}
-OUTP="{anchor_dir}/{arch}_if_L{anchor_L}_k{k}_s{seed}_float_bnref{act_suffix}.pth"
+OUTP="{anchor_dir}/{arch}_if_L{L}_k{k}_s{seed}_float_bnref{act_suffix}.pth"
 if [[ -f "$OUTP" ]]; then
     echo "[skip] {tag}: $OUTP exists"; DONE+=("{tag}")
 else
@@ -205,7 +205,7 @@ else
     if "$ENV_PY" -u scripts/train_speck.py \\
         --arch={arch} \\
         --mode=if \\
-        --L={anchor_L} \\
+        --L={L} \\
         --k={k} \\
         --seed={seed} \\
         --stage=float \\
@@ -254,11 +254,15 @@ def render_job(arms, *, job_name, time, mem, cpus, env, epochs, batch_size, lr, 
                                      batch_size=batch_size, lr=lr, wd=wd, workers=workers,
                                      optional=optional.replace("\n    ", "\n        "),
                                      k=a.k, act=qat["act"], act_suffix="_relu" if qat["act"] == "relu" else "",
-                                     **{n: qat[n] for n in ("anchor_dir", "anchor_L")})
+                                     L=a.L, anchor_dir=qat["anchor_dir"])
         elif stage == "qat":
+            # a ReLU anchor serves every L (its file carries --anchor-L); a QCFS anchor is trained at the L it serves
+            relu = qat["act"] == "relu"
             text += ARM_QAT.format(index=i, total=len(arms), tag=a.tag, mode=QAT_MODE[a.method], arch=a.arch,
                                    seed=a.seed, L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd,
-                                   workers=workers, optional=optional.replace("\n    ", "\n        "), **qat)
+                                   workers=workers, optional=optional.replace("\n    ", "\n        "),
+                                   init_L=qat["anchor_L"] if relu else a.L, act_suffix="_relu" if relu else "",
+                                   **{n: v for n, v in qat.items() if n not in ("act", "anchor_L")})
         else:
             text += ARM.format(index=i, total=len(arms), tag=a.tag, method=a.method, arch=a.arch, seed=a.seed,
                                L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd, workers=workers,
@@ -289,7 +293,9 @@ def parse_args(argv=None):
     p.add_argument("--anchor-L", type=int, default=15, help="qat: the L in the anchors' file names")
     p.add_argument("--k", type=int, default=4, help="qat: pixel bits")
     p.add_argument("--act", choices=("relu", "qcfs"), default="relu",
-                   help="float stage: relu (the anchor) or qcfs (the from-scratch QCFS reference at --anchor-L)")
+                   help="float stage: relu (the ReLU anchor, one per arch and seed) or qcfs (stage 1 of the recipe: "
+                        "the QCFS anchor trained at each L of --Ls, else at --anchor-L); qat stage: the anchor to "
+                        "start from, so relu reads <arch>_if_L<anchor-L>_..._relu.pth and qcfs <arch>_if_L<L>_....pth")
     p.add_argument("--snn-T", type=int, default=None, help="float stage with --act qcfs: record the SNN at this T")
     p.add_argument("--Ks", default=None, help="float stage: comma list of pixel bits, one arm per k (0 = float input)")
     p.add_argument("--theta-from", default="weights", help="qat: train_speck.py --theta-from (the recipe: weights)")
@@ -326,8 +332,9 @@ def parse_args(argv=None):
         a.workers = 0 if a.det else 4
     if a.snn_T is not None:
         a.extra = (a.extra + f" --snn-T={a.snn_T}").strip()
+    given = set(argv if argv is not None else __import__("sys").argv[1:])
+    a.Ls_given = any(x.startswith("--Ls") for x in given)
     if a.stage == "qat":                         # the QAT recipe's defaults unless given explicitly
-        given = set(argv if argv is not None else __import__("sys").argv[1:])
         if not any(x.startswith("--epochs") for x in given): a.epochs = 100
         if not any(x.startswith("--batch-size") for x in given): a.batch_size = 300
         if not any(x.startswith("--lr") for x in given): a.lr = 0.003
@@ -337,7 +344,11 @@ def parse_args(argv=None):
 def write_sweep(argv=None) -> list[Path]:
     a = parse_args(argv)
     try:
-        Ls = [a.anchor_L] if a.stage == "float" else [int(x) for x in _csv(a.Ls)]     # an anchor has no L of its own
+        # a ReLU anchor has no L of its own (one file, --anchor-L in its name); a QCFS anchor is trained at each L of
+        # --Ls when given, else at --anchor-L
+        Ls = [int(x) for x in _csv(a.Ls)]
+        if a.stage == "float" and not (a.act == "qcfs" and a.Ls_given):
+            Ls = [a.anchor_L]
         arms = expand_arms(_csv(a.methods), _csv(a.archs), Ls, [int(x) for x in _csv(a.seeds)])
         if a.stage == "float":                  # one anchor per k; without --Ks, the single --k
             Ks = [int(k) for k in _csv(a.Ks)] if a.Ks else [a.k]

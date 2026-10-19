@@ -8,6 +8,11 @@
          weight quantizer on and fine-tune. The validation accuracy right after the switch, before any fine-tuning,
          is reported as val_acc_before_qat: the tied mapping applied post-training.
 
+The recipe since 19 October 2026 (activations first, then joint): stage 1 is the float stage with --act qcfs at the
+target L and --theta-guard, from scratch for 300 epochs (the QCFS training of Bu et al.); stage 2 is the qat stage
+--init-from that anchor, a short fine-tune with the threshold-tied int8 weights switched on. The ReLU-anchor order
+(--act relu, one anchor for every L) gave the same quantized ANN but two to three times the uneven error at T = L.
+
 Selection uses the val5000 split; the test set is evaluated once, on the selected checkpoint. Outputs
 <out-dir>/<arch>_<mode>_L<L>_k<k>_s<seed>_<stage>.{pth,json}; the .pth of the qat stage loads into the deployable
 norm-free network built with its theta_ints.
@@ -89,6 +94,12 @@ def parse(argv=None):
     ap.add_argument("--act-only", action="store_true",
                     help="qat ablation: quantize the activations only; weights and biases stay float in the source "
                          "ANN and its SNN (no integer network, no represented ANN)")
+    ap.add_argument("--theta-guard", action="store_true",
+                    help="no weight decay on the activation thresholds, and each clamped to --theta-floor after every "
+                         "step: QCFS decays lambda with no sign constraint, and the from-scratch L = 2 runs of 16 "
+                         "October collapsed and ended with negative thresholds (CS-QCFS, Neural Networks 2025, names "
+                         "negative thresholds as a cause of long time steps)")
+    ap.add_argument("--theta-floor", type=float, default=1e-3, help="--theta-guard: the smallest threshold allowed")
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "results" / "train"))
     ap.add_argument("--data-root", default=None)
     a = ap.parse_args(argv)
@@ -111,7 +122,8 @@ def parse(argv=None):
     if a.lr is None:
         a.lr = 0.1 if a.stage == "float" else 0.003
     if a.snn_T is None:
-        a.snn_T = a.L if a.stage == "qat" else 0      # the float stage records an SNN only when asked
+        # the QAT stage and the QCFS anchor record the ordinary SNN at T = L; the ReLU anchor has no SNN
+        a.snn_T = a.L if (a.stage == "qat" or a.act == "qcfs") else 0
     if a.stage == "qat" and a.theta_from in ("budget", "range"):
         a.fixed_theta = True                     # the cap sets theta_int; adapting it would refill int8
     return a
@@ -139,8 +151,38 @@ def accuracy(model, loader, device) -> float:
     return 100.0 * hit / max(n, 1)
 
 
-def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=print) -> dict:
-    opt = torch.optim.SGD(model.parameters(), lr=lr, momentum=0.9, weight_decay=wd)
+def _threshold_params(model) -> list:
+    return [p for n, p in model.named_parameters() if n.endswith(".thresh") or n.endswith(".alpha")]
+
+
+def param_groups(model, wd: float, guard: bool) -> list:
+    """SGD parameter groups: one group with weight decay on everything (unguarded, the QCFS default), or the
+    activation thresholds in a group of their own without it (--theta-guard)."""
+    if not guard:
+        return [dict(params=list(model.parameters()), weight_decay=wd)]
+    th = {id(p) for p in _threshold_params(model)}
+    rest = [p for p in model.parameters() if id(p) not in th]
+    return [dict(params=rest, weight_decay=wd), dict(params=_threshold_params(model), weight_decay=0.0)]
+
+
+@torch.no_grad()
+def clamp_thresholds(model, floor: float) -> None:
+    for p in _threshold_params(model):
+        p.clamp_(min=floor)
+
+
+def _epoch_state(model) -> dict:
+    """What is logged with every epoch: the activation thresholds, and in the QAT stage the integer thresholds."""
+    st = dict(thresholds=[round(t, 6) for t in _thresholds(model)])
+    convs = [m for m in model.body if isinstance(m, TiedQATConv2d)]
+    if convs and any(m.quantize for m in convs):
+        st["theta_ints"] = [m.theta_int for m in convs]
+    return st
+
+
+def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=print, guard=False,
+                 floor=1e-3) -> dict:
+    opt = torch.optim.SGD(param_groups(model, wd, guard), lr=lr, momentum=0.9)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(epochs, 1))
     best = dict(val=-1.0, epoch=-1, state=None)
     curve = []
@@ -156,6 +198,8 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
+            if guard:
+                clamp_thresholds(model, floor)
             if not math.isfinite(loss.item()):
                 raise FloatingPointError(f"non-finite loss at epoch {ep} step {step}")
             loss_sum += loss.item() * len(y)
@@ -163,7 +207,8 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
             n += len(y)
         sched.step()
         val = accuracy(model, loaders["val"], device)
-        curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val))
+        curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val,
+                          **_epoch_state(model)))
         log(f"  epoch {ep + 1}/{epochs}  loss {curve[-1]['loss']:.4f}  train {curve[-1]['train_acc']:.2f}  "
             f"val {val:.2f}  ({time.time() - t0:.0f}s)")
         if val > best["val"]:
@@ -309,7 +354,10 @@ def run(argv=None, loaders=None, log=print) -> dict:
         start = {k: v.detach().clone() for k, v in model.state_dict().items()}
 
     log(f"[{tag}] {a.epochs} epochs at lr {a.lr} on {device}")
-    res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log)
+    if a.theta_guard:
+        clamp_thresholds(model, a.theta_floor)          # an anchor trained unguarded may carry a negative threshold
+    res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log,
+                       guard=a.theta_guard, floor=a.theta_floor)
     best = res["best"]
     if a.stage == "qat" and best["val"] < rec["val_acc_before_qat"]:
         best = dict(val=rec["val_acc_before_qat"], epoch=0, state=start)

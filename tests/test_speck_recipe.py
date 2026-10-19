@@ -469,6 +469,81 @@ def test_float_stage_with_qcfs_activation_records_the_snn():
         assert any("running_mean" in k for k in state)          # the saved anchor keeps its batch norm
 
 
+# ----------------------------------------------------------------------------- the two-stage recipe, QCFS first
+def _tiny_loaders():
+    g = torch.Generator().manual_seed(0)
+    data = [(torch.rand(8, 3, 32, 32, generator=g), torch.randint(0, 10, (8,), generator=g)) for _ in range(3)]
+    cal = [torch.randint(0, 16, (3, 32, 32), generator=g) for _ in range(2)]
+    return dict(train=data, val=data[:1], test=data[:1], cal=cal)
+
+
+def test_theta_guard_takes_thresholds_out_of_weight_decay():
+    # the collapse of the from-scratch L = 2 runs (16 October) left thresholds negative; QCFS applies weight decay to
+    # lambda with no sign constraint, which CS-QCFS (Neural Networks 2025) names as a cause of long time steps
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import param_groups
+    net = _float_net(L=3)
+    groups = param_groups(net, wd=5e-4, guard=True)
+    by_wd = {g["weight_decay"]: g["params"] for g in groups}
+    th_ids = {id(p) for n, p in net.named_parameters() if n.endswith(".thresh")}
+    assert th_ids and {id(p) for p in by_wd[0.0]} == th_ids
+    assert not th_ids & {id(p) for p in by_wd[5e-4]}
+    assert len(param_groups(net, wd=5e-4, guard=False)) == 1          # unguarded: one group, as before
+
+
+def test_theta_guard_clamps_thresholds_to_the_floor():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import clamp_thresholds
+    net = _float_net(L=3)
+    th = [p for n, p in net.named_parameters() if n.endswith(".thresh")]
+    with torch.no_grad():
+        th[0].fill_(-0.5)
+        th[1].fill_(0.0)
+        th[2].fill_(0.7)
+    clamp_thresholds(net, floor=1e-3)
+    floor = torch.tensor(1e-3)                          # the parameters are float32
+    assert th[0] == floor and th[1] == floor and abs(float(th[2]) - 0.7) < 1e-6
+
+
+def test_curve_logs_thresholds_and_theta_ints_every_epoch():
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                 "--epochs", "2", "--out-dir", d, "--snn-T", "0", "--theta-guard"], loaders=loaders)
+        assert f["args"]["theta_guard"] and len(f["curve"]) == 2
+        assert all(len(c["thresholds"]) == 7 and min(c["thresholds"]) >= f["args"]["theta_floor"] for c in f["curve"])
+        q = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--epochs", "2", "--init-from", f["ckpt"],
+                 "--out-dir", d, "--snn-T", "0", "--theta-guard"], loaders=loaders)
+        assert all(len(c["theta_ints"]) == 8 and all(t % 2 == 0 for t in c["theta_ints"]) for c in q["curve"])
+
+
+def test_stage_two_from_a_qcfs_anchor_with_zero_epochs_is_the_switch_alone():
+    # N = 0 of the stage-2 pilot: fold, choose the integer thresholds, switch the weight quantizer on, no training;
+    # the selected state is the one at the switch, and the run still records the represented ANN and the SNN
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                 "--epochs", "1", "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        q = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--epochs", "0", "--init-from", f["ckpt"],
+                 "--out-dir", d], loaders=loaders)
+        assert q["args"]["act"] == "qcfs" and q["tag"].endswith("_qat_bnref")
+        assert q["best_epoch"] == 0 and q["best_val_acc"] == q["val_acc_before_qat"] and q["curve"] == []
+        assert "test_acc_represented" in q and "test_snn_acc" in q
+
+
+def test_float_stage_with_qcfs_records_the_snn_at_L_by_default():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import parse
+    assert parse(["--arch", "vgg16_speck", "--L", "4", "--stage", "float", "--act", "qcfs"]).snn_T == 4
+    assert parse(["--arch", "vgg16_speck", "--L", "4", "--stage", "float", "--act", "relu"]).snn_T == 0
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
