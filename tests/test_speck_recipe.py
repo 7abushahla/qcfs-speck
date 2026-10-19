@@ -578,6 +578,189 @@ def test_float_stage_can_start_from_a_float_checkpoint_at_another_L():
         assert all(m.L == 2 for m in net.body if hasattr(m, "L") and hasattr(m, "thresh"))
 
 
+# ----------------------------------------------------------------------------- negative thresholds (19 October)
+def _folded_with_negative_thresholds(L=3, negative=(1, 3)):
+    # a stage-1 network after the fold, with some activation thresholds negative, as the unguarded from-scratch
+    # L = 2 runs of 16 October ended (8 of 15 and 3 of 15)
+    net = _float_net(L=L)
+    x = torch.rand(8, 3, 32, 32)
+    _warm_stats(net, x)
+    fold_norms(net)
+    acts = [m for m in net.body if hasattr(m, "thresh")]
+    with torch.no_grad():
+        for i in negative:
+            acts[i].thresh.fill_(-abs(float(acts[i].thresh)) - 0.3)
+    return net, x
+
+
+def test_canonicalize_threshold_signs_keeps_the_function():
+    # a QCFS unit with threshold theta < 0 computes -QCFS_|theta|(-x): negating the layer before it (weights and
+    # bias) and the layer after it (weights) gives the same network with |theta|, so a negative threshold is a
+    # reparameterization, not a different network; the canonical form is what a positive-threshold neuron computes
+    from Models.speck import canonicalize_threshold_signs
+    net, x = _folded_with_negative_thresholds()
+    with torch.no_grad():
+        z0 = net(x)
+    flipped = canonicalize_threshold_signs(net)
+    assert flipped == [1, 3]                                   # the layers whose activation threshold was negative
+    assert all(float(m.thresh) > 0 for m in net.body if hasattr(m, "thresh"))
+    with torch.no_grad():
+        z1 = net(x)
+    assert torch.allclose(z0, z1, atol=1e-5), float((z0 - z1).abs().max())
+    assert canonicalize_threshold_signs(net) == []             # idempotent
+
+
+def test_canonicalize_threshold_signs_keeps_the_snn():
+    # the SNN of the canonical network equals the SNN the simulator computed on the negative thresholds (it divides
+    # by the threshold, so it was already simulating the reflected unit): same spike-count outputs at every step
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from Models.speck import canonicalize_threshold_signs
+    from qcfs_snn_pipeline import canonical_snn_from_if_model
+    from spikingjelly.activation_based import functional
+    net, x = _folded_with_negative_thresholds()
+    T = 3
+
+    def snn_out(m):
+        snn = canonical_snn_from_if_model(m.cpu().eval(), torch.device("cpu"), arch="vgg8_speck")
+        for c in snn.modules():
+            if isinstance(c, TiedQATConv2d):
+                c.quantize = False
+        functional.reset_net(snn)
+        with torch.no_grad():
+            return sum(snn(x) for _ in range(T))
+
+    before = snn_out(net)
+    canonicalize_threshold_signs(net)
+    after = snn_out(net)
+    assert torch.allclose(before, after, atol=1e-4), float((before - after).abs().max())
+
+
+def test_canonicalize_threshold_signs_needs_the_fold_first():
+    from Models.speck import canonicalize_threshold_signs
+    net = _float_net(L=3)                                      # batch norm still in its slots
+    acts = [m for m in net.body if hasattr(m, "thresh")]
+    with torch.no_grad():
+        acts[1].thresh.fill_(-0.5)
+    try:
+        canonicalize_threshold_signs(net)
+    except RuntimeError as e:
+        assert "fold" in str(e)
+    else:
+        raise AssertionError("a negative threshold before an unfolded normalization must be refused")
+
+
+def _anchor_with_negative_threshold(d, loaders, L=3, layer=2):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    f = run(["--arch", "vgg8_speck", "--L", str(L), "--stage", "float", "--norm", "bn", "--act", "qcfs",
+             "--epochs", "1", "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+    ck = torch.load(f["ckpt"], map_location="cpu", weights_only=False)
+    keys = [k for k in ck["state_dict"] if k.endswith(".thresh")]
+    ck["state_dict"][keys[layer]] = -ck["state_dict"][keys[layer]].abs() - 0.2
+    path = str(Path(d) / "anchor_negative.pth")
+    torch.save(ck, path)
+    return path
+
+
+def test_stage_two_canonicalizes_a_negative_anchor_threshold_and_records_it():
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        anchor = _anchor_with_negative_threshold(d, loaders)
+        q = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--epochs", "0", "--init-from", anchor,
+                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        assert q["sign_canonicalized_layers"] == [2]
+        assert all(t > 0 for t in q["thresholds"])              # what is exported is a positive-threshold network
+        assert all(t % 2 == 0 and t >= 2 for t in q["theta_ints"])
+
+
+def test_zero_epoch_guarded_stage_two_exports_guarded_thresholds():
+    # the guard clamps before the switch state is taken, so N = 0 cannot export a pre-guard threshold
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        anchor = _anchor_with_negative_threshold(d, loaders)
+        q = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--epochs", "0", "--init-from", anchor,
+                 "--out-dir", d, "--snn-T", "0", "--theta-guard", "--theta-floor", "0.05"], loaders=loaders)
+        assert min(q["thresholds"]) >= 0.05 and q["best_epoch"] == 0
+
+
+def test_float_stage_records_negative_thresholds():
+    # a stage-1 record says how many thresholds ended negative, so a collapsed run cannot pass as a clean one
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                 "--epochs", "1", "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        assert f["negative_thresholds"] == sum(t < 0 for t in f["thresholds"])
+
+
+def test_float_stage_init_from_a_relu_anchor_keeps_relu():
+    # --init-from with --act relu must put the activations back in ReLU mode (set_relu); a loaded state dict does
+    # not carry the flag, so without the call the anchor would silently train as QCFS at the new L
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import train_speck
+    loaders = _tiny_loaders()
+    calls = []
+    orig = train_speck.set_relu
+
+    def spy(model, on):
+        calls.append((on, all(getattr(a, "relu", False) is False for a in model.body if hasattr(a, "thresh"))))
+        return orig(model, on)
+
+    train_speck.set_relu = spy
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            f15 = train_speck.run(["--arch", "vgg8_speck", "--L", "15", "--stage", "float", "--norm", "bn", "--act",
+                                   "relu", "--epochs", "1", "--out-dir", d], loaders=loaders)
+            calls.clear()
+            train_speck.run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "relu",
+                             "--epochs", "1", "--out-dir", d, "--init-from", f15["ckpt"]], loaders=loaders)
+    finally:
+        train_speck.set_relu = orig
+    assert calls and calls[0][0] is True
+
+
+def test_train_epochs_reports_every_epoch_and_run_flushes_the_record():
+    # the per-epoch diagnostics were lost when a run crashed (the guarded L = 2 runs raised at epoch 100 with the
+    # JSON unwritten): the record is flushed after every epoch, and the epoch line carries the thresholds
+    import json
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run, train_epochs
+    loaders = _tiny_loaders()
+    net = _float_net(L=3)
+    seen = []
+    train_epochs(net, loaders, torch.device("cpu"), 2, 0.01, 5e-4, log=lambda s: None,
+                 on_epoch=lambda curve: seen.append(len(curve)))
+    assert seen == [1, 2]
+    with tempfile.TemporaryDirectory() as d:
+        lines = []
+        partial = {}
+
+        def log(s):
+            lines.append(s)
+            if "epoch 1/2" in s:
+                js = list(Path(d).glob("*.json"))
+                assert len(js) == 1, "the record is written after the first epoch"
+                partial.update(json.loads(js[0].read_text()))
+
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                 "--epochs", "2", "--out-dir", d, "--snn-T", "0"], loaders=loaders, log=log)
+        assert partial["status"] == "running" and len(partial["curve"]) == 1
+        assert len(partial["curve"][0]["thresholds"]) == 7
+        assert f["status"] == "done"
+        ep = next(s for s in lines if "epoch 1/2" in s)
+        assert "thr" in ep and "neg 0" in ep
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

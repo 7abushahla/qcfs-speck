@@ -300,6 +300,36 @@ def fold_norms(model: nn.Module) -> nn.Module:
     return model
 
 
+@torch.no_grad()
+def canonicalize_threshold_signs(model: nn.Module) -> list:
+    """Make every activation threshold positive without changing the network's function.
+
+    A QCFS unit with threshold theta < 0 computes theta * clip(floor(clip(x / theta, 0, 1) L + 1/2) / L, 0, 1)
+    = -QCFS_|theta|(-x): zero for x > 0 and the negated quantization of -x otherwise. Negating the layer that feeds it
+    (weights and bias) and the layer it feeds (weights) gives the same function with |theta|, so a negative threshold
+    is a reparameterization of a positive-threshold network, not a different one. The unguarded from-scratch L = 2
+    runs of 16 October ended this way (8 of 15 and 3 of 15 thresholds negative); the SNN simulator, which divides by
+    the threshold, was already evaluating the reflected unit, and the chip needs the canonical form. Call after
+    fold_norms (a normalization between the layer and its activation would be negated too). Returns the indices of
+    the layers whose threshold was flipped."""
+    body = model.body
+    convs = [i for i, m in enumerate(body) if isinstance(m, TiedQATConv2d)]
+    flipped = []
+    for n, ci in enumerate(convs[:-1]):
+        act = body[ci + 2]
+        thr = threshold_of(act)
+        if thr is None or thr >= 0:
+            continue
+        if not isinstance(body[ci + 1], nn.Identity):
+            raise RuntimeError(f"layer {n}: fold the normalization before canonicalizing a negative threshold")
+        body[ci].weight.neg_()
+        body[ci].bias_f.neg_()
+        _set_threshold(act, -thr)
+        body[convs[n + 1]].weight.neg_()
+        flipped.append(n)
+    return flipped
+
+
 def load_state_dict_compat(model: nn.Module, state_dict: dict) -> None:
     """Strict load, except that a checkpoint written before the layers carried a bias may omit the bias_f entries,
     which then stay at zero, and one written when the output layer still carried an IF may bring its threshold."""

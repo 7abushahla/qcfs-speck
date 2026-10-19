@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
-"""Two-stage training of the Speck networks: a float stage, then QAT as fine-tuning.
+"""Two-stage training of the Speck networks, activations first, then the weights.
 
-  float  QCFS (mode if) or QCFSActQ (mode matched) activations, unquantized weights, ScaleNorm2d after every
-         convolution, thresholds initialized from the first batch; trained to near convergence.
-  qat    --init-from a float checkpoint: fold the ScaleNorm2d into the weights, choose each layer's even integer
-         threshold from its weights (quantile rule, ai8x's output shift transposed), switch the tied per-tensor
-         weight quantizer on and fine-tune. The validation accuracy right after the switch, before any fine-tuning,
-         is reported as val_acc_before_qat: the tied mapping applied post-training.
+The recipe (settled 19 October 2026; this docstring is its one authoritative statement, the launchers in sweeps/
+follow it):
 
-The recipe since 19 October 2026 (activations first, then joint): stage 1 is the float stage with --act qcfs at the
-target L and --theta-guard, from scratch for 300 epochs (the QCFS training of Bu et al.); stage 2 is the qat stage
---init-from that anchor, a short fine-tune with the threshold-tied int8 weights switched on. The ReLU-anchor order
-(--act relu, one anchor for every L) gave the same quantized ANN but two to three times the uneven error at T = L.
+  stage 1  --stage float --act qcfs --norm bn at the target L: QCFS from random initialization, float weights, batch
+           norm live, the thresholds calibrated from the first batch, 300 epochs of SGD at lr 0.1 (cosine), weight
+           decay 5e-4 on everything including the thresholds, batch 300, the 5-bit input. This is the QCFS training of
+           Bu et al. with the first-batch threshold calibration as the only deviation (QCFS starts every threshold at
+           8.0). No --theta-guard: the guard pinned the thresholds at the floor and killed the L = 2 runs it was meant
+           to save. The record counts the thresholds that ended negative (negative_thresholds).
+  stage 2  --stage qat --init-from that checkpoint: fold batch norm once with the stage-1 running statistics (Nagel
+           et al.'s static folding), canonicalize the sign of any negative threshold (an exact reparameterization,
+           see Models.speck.canonicalize_threshold_signs, recorded as sign_canonicalized_layers), choose each layer's
+           even integer threshold from its weights (max |W| at the integer range, ai8x's output shift transposed),
+           switch the threshold-tied per-tensor int8 weight quantizer on, and fine-tune for 30 epochs at lr 0.003.
+           The validation accuracy right after the switch, before any fine-tuning, is val_acc_before_qat.
+
+The ReLU-anchor order (--act relu, one anchor at L = 15 for every L, then 100 epochs of joint QAT) is kept as the
+matrix recipe of 14 October; at L = 4 it gave the same quantized ANN as stage 1 and about three times the uneven
+error at T = L (one seed; three seeds pending). The record is flushed after every epoch (status "running", then
+"done"), and every epoch line carries the thresholds.
 
 Selection uses the val5000 split; the test set is evaluated once, on the selected checkpoint. Outputs
 <out-dir>/<arch>_<mode>_L<L>_k<k>_s<seed>_<stage>.{pth,json}; the .pth of the qat stage loads into the deployable
@@ -40,8 +49,8 @@ for _p in ("QCFS", "QCFSActQ", "common", "Speck"):
 
 from Models import init_weights_fixed  # noqa: E402
 from Models.speck import (  # noqa: E402
-    calibrate_thresholds, choose_theta_ints, fold_norms, freeze_theta_ints, integer_occupancy,
-    load_state_dict_compat, set_relu,
+    calibrate_thresholds, canonicalize_threshold_signs, choose_theta_ints, fold_norms, freeze_theta_ints,
+    integer_occupancy, load_state_dict_compat, set_relu,
     set_quantize, threshold_of, TiedQATConv2d,
 )
 from deploy.calibrate import calibrate, range_ok, theta_from_budget, theta_from_range  # noqa: E402
@@ -194,7 +203,8 @@ def _epoch_state(model) -> dict:
 
 
 def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=print, guard=False,
-                 floor=1e-3) -> dict:
+                 floor=1e-3, on_epoch=None) -> dict:
+    """on_epoch(curve) is called after every epoch with the curve so far (the caller flushes its record there)."""
     opt = torch.optim.SGD(param_groups(model, wd, guard), lr=lr, momentum=0.9)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(epochs, 1))
     best = dict(val=-1.0, epoch=-1, state=None)
@@ -222,8 +232,11 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
         val = accuracy(model, loaders["val"], device)
         curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val,
                           **_epoch_state(model)))
+        if on_epoch is not None:
+            on_epoch(curve)                              # flushed before the line, so a crash cannot lose the epoch
+        thr = curve[-1]["thresholds"]
         log(f"  epoch {ep + 1}/{epochs}  loss {curve[-1]['loss']:.4f}  train {curve[-1]['train_acc']:.2f}  "
-            f"val {val:.2f}  ({time.time() - t0:.0f}s)")
+            f"val {val:.2f}  ({time.time() - t0:.0f}s)  thr {[round(t, 3) for t in thr]} neg {sum(t < 0 for t in thr)}")
         if val > best["val"]:
             best = dict(val=val, epoch=ep + 1, state={k: v.detach().clone() for k, v in model.state_dict().items()})
     return dict(best=best, curve=curve)
@@ -244,7 +257,7 @@ def _thresholds(model) -> list:
 
 
 @torch.no_grad()
-def represented_accuracy(model, loader, device, T: int, planes: bool = True) -> dict:
+def represented_accuracy(model, loader, device, T: int, planes: bool = True, preds: bool = False) -> dict:
     """The represented ANN on the loader, in exact integer arithmetic (the integer reference, batched): hidden layers
     count clip(floor((I + T b) / Theta + 1/2), 0, T), the output layer is read as its drive I + T b, the decision is
     the unique argmax (an exact tie is wrong). tied_neurons counts the hidden neurons whose (I + T b) / Theta + 1/2 is
@@ -253,6 +266,7 @@ def represented_accuracy(model, loader, device, T: int, planes: bool = True) -> 
     layers = [L.to(device) for L in layers_from_model(model, planes=planes)]
     k = int(model.pixel_bits)
     hit = n = tied = total = 0
+    out = []
     for x, y in loader:
         img = torch.round(x * (2 ** k - 1)).long()
         h = (torch.stack([planes_from_image(im, k) for im in img]) if planes else img).to(device).double() * T
@@ -268,7 +282,12 @@ def represented_accuracy(model, loader, device, T: int, planes: bool = True) -> 
         unique = (z == top).sum(1) == 1
         hit += int(((z.argmax(1) == y.to(device)) & unique).sum())
         n += len(y)
-    return dict(acc=100.0 * hit / max(n, 1), n=n, tied_neurons=tied, tied_fraction=tied / max(total, 1))
+        if preds:
+            out.append(torch.where(unique, z.argmax(1), torch.full_like(z.argmax(1), -1)).cpu())
+    res = dict(acc=100.0 * hit / max(n, 1), n=n, tied_neurons=tied, tied_fraction=tied / max(total, 1))
+    if preds:
+        res["pred"] = torch.cat(out)                     # -1 where the decision is an exact tie
+    return res
 
 
 def _window_drive(L, h, T):
@@ -329,6 +348,8 @@ def run(argv=None, loaders=None, log=print) -> dict:
             # the activation modules keep this run's L
             ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
             load_state_dict_compat(model, ck["state_dict"])
+            if a.act == "relu":
+                set_relu(model, True)                  # the flag is not in the state dict
             rec["init_from"] = str(a.init_from)
             rec["thresholds_init"] = _thresholds(model)
         elif a.act == "relu":
@@ -356,6 +377,14 @@ def run(argv=None, loaders=None, log=print) -> dict:
         # pre_qat), so the calibration below measures the anchor's own function and cannot overwrite them with one
         # batch's statistics (calibrate_thresholds normalizes with batch statistics, which the float stage needs)
         fold_norms(model)
+        if a.act == "qcfs":
+            # a stage-1 network may carry negative thresholds (the collapsed L = 2 runs): the exact sign flip first,
+            # so the integer thresholds below and the exported network are the positive-threshold form
+            rec["sign_canonicalized_layers"] = canonicalize_threshold_signs(model)
+            if rec["sign_canonicalized_layers"]:
+                log(f"[{tag}] negative thresholds canonicalized in layers {rec['sign_canonicalized_layers']}")
+        if a.theta_guard:
+            clamp_thresholds(model, a.theta_floor)      # before the switch state is taken (the N = 0 export)
         if a.act == "relu":
             # the activation ranges come from the float anchor's activation statistics at the switch (calibration),
             # then weights and activations are quantized together and lambda is learned
@@ -380,10 +409,15 @@ def run(argv=None, loaders=None, log=print) -> dict:
         start = {k: v.detach().clone() for k, v in model.state_dict().items()}
 
     log(f"[{tag}] {a.epochs} epochs at lr {a.lr} on {device}")
-    if a.theta_guard:
-        clamp_thresholds(model, a.theta_floor)          # an anchor trained unguarded may carry a negative threshold
+    if a.theta_guard and a.stage == "float":
+        clamp_thresholds(model, a.theta_floor)
+    record_path = out_dir / f"{tag}.json"
+
+    def flush(curve, status="running"):
+        record_path.write_text(json.dumps(dict(rec, curve=curve, status=status), indent=1))
+
     res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log,
-                       guard=a.theta_guard, floor=a.theta_floor)
+                       guard=a.theta_guard, floor=a.theta_floor, on_epoch=flush)
     best = res["best"]
     if a.stage == "qat" and best["val"] < rec["val_acc_before_qat"]:
         best = dict(val=rec["val_acc_before_qat"], epoch=0, state=start)
@@ -392,6 +426,9 @@ def run(argv=None, loaders=None, log=print) -> dict:
         rec["theta_ints"] = freeze_theta_ints(model)  # the loaded buffers hold the selected epoch's values
     rec.update(best_val_acc=best["val"], best_epoch=best["epoch"], curve=res["curve"],
                test_acc=accuracy(model, loaders["test"], device), thresholds=_thresholds(model))
+    rec["negative_thresholds"] = sum(t < 0 for t in rec["thresholds"])
+    if rec["negative_thresholds"]:
+        log(f"[{tag}] WARNING {rec['negative_thresholds']} of {len(rec['thresholds'])} thresholds negative")
     if a.stage == "qat" and not a.act_only:
         rec["occupancy"] = integer_occupancy(model)
         rep_ = represented_accuracy(model, loaders["test"], device, T=a.L,      # the represented ANN, exact arithmetic
@@ -418,7 +455,8 @@ def run(argv=None, loaders=None, log=print) -> dict:
         # evaluation only (the saved anchor keeps it); the SNN shell is rebuilt without normalization slots
         fold_norms(model)
         rec["test_snn_acc"] = snn_accuracy(model, a.mode, a.arch, a, loaders["test"], device)
-    (out_dir / f"{tag}.json").write_text(json.dumps(rec, indent=1))
+    rec["status"] = "done"
+    record_path.write_text(json.dumps(rec, indent=1))
     log(f"[{tag}] best val {rec['best_val_acc']:.2f} (epoch {rec['best_epoch']}), test {rec['test_acc']:.2f}"
         + (f" (represented {rec['test_acc_represented']:.2f}, tied neurons {rec['tied_fraction'] * 100:.3f} %)"
            if "test_acc_represented" in rec else "")
