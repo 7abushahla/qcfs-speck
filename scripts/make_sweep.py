@@ -196,10 +196,10 @@ fi
 
 ARM_FLOAT = """
 # ---------------------------------------------------------------- arm {index}/{total}
-OUTP="{anchor_dir}/{arch}_if_L{L}_k{k}_s{seed}_float_bnref{act_suffix}.pth"
+OUTP="{anchor_dir}/{arch}_if_L{L}_k{k}_s{seed}_float_bnref{act_suffix}.pth"{prog_init}
 if [[ -f "$OUTP" ]]; then
     echo "[skip] {tag}: $OUTP exists"; DONE+=("{tag}")
-else
+{prog_check}else
     echo "[run] {tag} at $(date '+%F %T')"
     mkdir -p "{anchor_dir}"
     if "$ENV_PY" -u scripts/train_speck.py \\
@@ -209,7 +209,7 @@ else
         --k={k} \\
         --seed={seed} \\
         --stage=float \\
-        --act={act} \\
+        --act={act} \\{prog_flag}
         --norm=bn \\
         --epochs={epochs} \\
         --batch-size={batch_size} \\
@@ -236,6 +236,16 @@ echo "Done."
 """
 
 
+def _prog_fields(prog_L, anchor_dir, arm, k) -> dict:
+    """The progressive float stage: start from the same arch and seed's stage-1 checkpoint at prog_L."""
+    if prog_L is None:
+        return dict(prog_init="", prog_check="", prog_flag="")
+    init = f'{anchor_dir}/{arm.arch}_if_L{prog_L}_k{k}_s{arm.seed}_float_bnref.pth'
+    return dict(prog_init=f'\nINIT="{init}"',
+                prog_check=f'elif [[ ! -f "$INIT" ]]; then\n    echo "[FAIL] {arm.tag}: anchor $INIT missing"; FAILED+=("{arm.tag}")\n',
+                prog_flag='\n        --init-from="$INIT" \\')
+
+
 def render_job(arms, *, job_name, time, mem, cpus, env, epochs, batch_size, lr, wd, workers, det,
                results_tag, extra, stage="identity", qat=None) -> str:
     optional = ""
@@ -254,7 +264,8 @@ def render_job(arms, *, job_name, time, mem, cpus, env, epochs, batch_size, lr, 
                                      batch_size=batch_size, lr=lr, wd=wd, workers=workers,
                                      optional=optional.replace("\n    ", "\n        "),
                                      k=a.k, act=qat["act"], act_suffix="_relu" if qat["act"] == "relu" else "",
-                                     L=a.L, anchor_dir=qat["anchor_dir"])
+                                     L=a.L, anchor_dir=qat["anchor_dir"],
+                                     **_prog_fields(qat.get("prog_from_L"), qat["anchor_dir"], a, k=a.k))
         elif stage == "qat":
             # a ReLU anchor serves every L (its file carries --anchor-L); a QCFS anchor is trained at the L it serves
             relu = qat["act"] == "relu"
@@ -262,7 +273,7 @@ def render_job(arms, *, job_name, time, mem, cpus, env, epochs, batch_size, lr, 
                                    seed=a.seed, L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd,
                                    workers=workers, optional=optional.replace("\n    ", "\n        "),
                                    init_L=qat["anchor_L"] if relu else a.L, act_suffix="_relu" if relu else "",
-                                   **{n: v for n, v in qat.items() if n not in ("act", "anchor_L")})
+                                   **{n: v for n, v in qat.items() if n not in ("act", "anchor_L", "prog_from_L")})
         else:
             text += ARM.format(index=i, total=len(arms), tag=a.tag, method=a.method, arch=a.arch, seed=a.seed,
                                L=a.L, epochs=epochs, batch_size=batch_size, lr=lr, wd=wd, workers=workers,
@@ -298,6 +309,9 @@ def parse_args(argv=None):
                         "start from, so relu reads <arch>_if_L<anchor-L>_..._relu.pth and qcfs <arch>_if_L<L>_....pth")
     p.add_argument("--snn-T", type=int, default=None, help="float stage with --act qcfs: record the SNN at this T")
     p.add_argument("--Ks", default=None, help="float stage: comma list of pixel bits, one arm per k (0 = float input)")
+    p.add_argument("--prog-from-L", type=int, default=None,
+                   help="float stage with --act qcfs: start each arm from the same arch and seed's stage-1 checkpoint "
+                        "at this L in --anchor-dir (the progressive rule for L = 2)")
     p.add_argument("--theta-from", default="weights", help="qat: train_speck.py --theta-from (the recipe: weights)")
     p.add_argument("--out-dir", default="results/matrix", help="qat: where the result JSON and .pth go")
     p.add_argument("--methods", default="QCFS,QCFSActQ", help=f"comma list from {METHODS}")
@@ -367,7 +381,8 @@ def write_sweep(argv=None) -> list[Path]:
                                    epochs=a.epochs, batch_size=a.batch_size, lr=a.lr, wd=a.wd,
                                    workers=a.workers, det=a.det, results_tag=a.results_tag, extra=a.extra,
                                    stage=a.stage, qat=dict(anchor_dir=a.anchor_dir, anchor_L=a.anchor_L, k=a.k,
-                                                           theta_from=a.theta_from, out_dir=a.out_dir, act=a.act)))
+                                                           theta_from=a.theta_from, out_dir=a.out_dir, act=a.act,
+                                                           prog_from_L=a.prog_from_L)))
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         paths.append(path)
     try:

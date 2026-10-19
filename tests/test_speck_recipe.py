@@ -557,6 +557,27 @@ def test_theta_init_sets_every_threshold_instead_of_calibrating():
         assert f["thresholds_init"] == [8.0] * 7 and f["args"]["theta_init"] == 8.0
 
 
+def test_float_stage_can_start_from_a_float_checkpoint_at_another_L():
+    # the progressive rule for L = 2: stage 1 at L = 2 starts from the finished L = 4 stage-1 network (its weights,
+    # batch norm and thresholds), since from-scratch training at L = 2 collapses in our runs and in the reference
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        f4 = run(["--arch", "vgg8_speck", "--L", "4", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                  "--epochs", "1", "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        f2 = run(["--arch", "vgg8_speck", "--L", "2", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                  "--epochs", "1", "--out-dir", d, "--snn-T", "0", "--init-from", f4["ckpt"]], loaders=loaders)
+        assert f2["init_from"] == f4["ckpt"] and f2["args"]["L"] == 2
+        assert f2["thresholds_init"] == f4["thresholds"]          # the L = 4 network's thresholds, not a calibration
+        state = torch.load(f2["ckpt"], map_location="cpu", weights_only=False)["state_dict"]
+        assert any("running_mean" in k for k in state)            # still a stage-1 checkpoint with batch norm
+        net = build_qcfs_equiv_model("vgg8_speck", "if", L=2, num_classes=10, k=4, norm="bn")
+        net.load_state_dict(state)
+        assert all(m.L == 2 for m in net.body if hasattr(m, "L") and hasattr(m, "thresh"))
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

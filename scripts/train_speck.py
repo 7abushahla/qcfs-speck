@@ -58,7 +58,10 @@ def parse(argv=None):
     ap.add_argument("--k", type=int, default=4, help="pixel bits; 0 = normalized float input (float stage only)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--stage", choices=("float", "qat"), required=True)
-    ap.add_argument("--init-from", default=None, help="qat: the float-stage checkpoint")
+    ap.add_argument("--init-from", default=None,
+                    help="qat: the float-stage checkpoint; float stage: a float-stage checkpoint of the same "
+                         "architecture at another L to start from (the progressive rule for L = 2, whose from-scratch "
+                         "training collapses in our runs and in the reference implementation)")
     ap.add_argument("--norm", choices=("bn", "scale"), default="bn",
                     help="float stage: bn = batch norm, whose shift folds into a per-feature bias that the deployed "
                          "network carries as a bias frame (the recipe); scale = scale-only normalization, the "
@@ -122,6 +125,13 @@ def parse(argv=None):
         a.norm = ck.get("record", {}).get("args", {}).get("norm", "scale")       # the anchor decides the slot type
     if a.stage == "qat":
         a.act = ck.get("record", {}).get("args", {}).get("act", "qcfs")     # the anchor decides the switch
+    if a.stage == "float" and a.init_from:
+        ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
+        src = ck.get("record", {}).get("args", {})
+        if src.get("stage") != "float" or src.get("act", "qcfs") != a.act or src.get("norm", "bn") != a.norm:
+            ap.error("float --init-from needs a float-stage checkpoint with the same --act and --norm")
+        if src.get("arch") != a.arch or int(src.get("k", a.k)) != a.k:
+            ap.error(f"--init-from is {src.get('arch')} at k = {src.get('k')}, but this run is {a.arch} at k = {a.k}")
     if a.lr is None:
         a.lr = 0.1 if a.stage == "float" else 0.003
     if a.snn_T is None:
@@ -314,7 +324,14 @@ def run(argv=None, loaders=None, log=print) -> dict:
         init_weights_fixed(model, seed=a.seed)
         set_quantize(model, False)
         x0, _ = next(iter(loaders["train"]))
-        if a.act == "relu":
+        if a.init_from:
+            # the progressive rule: weights, batch norm and thresholds of a finished stage-1 network at another L;
+            # the activation modules keep this run's L
+            ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
+            load_state_dict_compat(model, ck["state_dict"])
+            rec["init_from"] = str(a.init_from)
+            rec["thresholds_init"] = _thresholds(model)
+        elif a.act == "relu":
             set_relu(model, True)                      # no thresholds in play; they are set at the switch
         else:
             if a.theta_init is not None:

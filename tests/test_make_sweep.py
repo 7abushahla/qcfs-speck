@@ -184,6 +184,19 @@ def test_qat_stage_starts_from_the_qcfs_anchor_of_the_same_L():
         assert "_relu" not in text and "--L=4 " in text
 
 
+def test_float_stage_progressive_from_another_L():
+    # --prog-from-L 4 on the QCFS float stage: each arm starts from the same arch and seed's L = 4 stage-1 checkpoint
+    with tempfile.TemporaryDirectory() as d:
+        paths = write_sweep(["--stage", "float", "--methods", "QCFS", "--archs", "vgg16_speck", "--seeds", "42",
+                             "--k", "5", "--Ls", "2", "--act", "qcfs", "--anchor-dir", "results/stage1",
+                             "--prog-from-L", "4", "--out", d, "--name", "t"])
+        text = paths[0].read_text()
+        assert 'INIT="results/stage1/vgg16_speck_if_L4_k5_s42_float_bnref.pth"' in text
+        assert '--init-from="$INIT"' in text and "--L=2 " in text
+        assert "vgg16_speck_if_L2_k5_s42_float_bnref.pth" in text
+        assert "anchor $INIT missing" in text                     # the arm fails early if the L = 4 network is absent
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):
