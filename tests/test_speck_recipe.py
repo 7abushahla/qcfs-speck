@@ -544,6 +544,19 @@ def test_float_stage_with_qcfs_records_the_snn_at_L_by_default():
     assert parse(["--arch", "vgg16_speck", "--L", "4", "--stage", "float", "--act", "relu"]).snn_T == 0
 
 
+def test_theta_init_sets_every_threshold_instead_of_calibrating():
+    # QCFS initializes every threshold at 8.0 (ANN_SNN_QCFS Models/layer.py); the first-batch calibration gave 0.3 to
+    # 2.9 on VGG-16, and that stage 1 collapsed at L = 2 where the reference trains cleanly
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "2", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                 "--epochs", "1", "--out-dir", d, "--snn-T", "0", "--theta-init", "8.0"], loaders=loaders)
+        assert f["thresholds_init"] == [8.0] * 7 and f["args"]["theta_init"] == 8.0
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

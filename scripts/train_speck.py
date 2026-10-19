@@ -100,6 +100,9 @@ def parse(argv=None):
                          "October collapsed and ended with negative thresholds (CS-QCFS, Neural Networks 2025, names "
                          "negative thresholds as a cause of long time steps)")
     ap.add_argument("--theta-floor", type=float, default=1e-3, help="--theta-guard: the smallest threshold allowed")
+    ap.add_argument("--theta-init", type=float, default=None,
+                    help="float stage with --act qcfs: every activation threshold starts at this value instead of the "
+                         "first-batch 99th percentile; QCFS initializes them all at 8.0")
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "results" / "train"))
     ap.add_argument("--data-root", default=None)
     a = ap.parse_args(argv)
@@ -314,7 +317,13 @@ def run(argv=None, loaders=None, log=print) -> dict:
         if a.act == "relu":
             set_relu(model, True)                      # no thresholds in play; they are set at the switch
         else:
-            rec["thresholds_init"] = calibrate_thresholds(model, x0)
+            if a.theta_init is not None:
+                with torch.no_grad():
+                    for p in _threshold_params(model):
+                        p.fill_(a.theta_init)
+                rec["thresholds_init"] = _thresholds(model)
+            else:
+                rec["thresholds_init"] = calibrate_thresholds(model, x0)
         model.to(device)
     else:
         ck = torch.load(a.init_from, map_location="cpu", weights_only=False)
