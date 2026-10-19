@@ -90,18 +90,43 @@ def export_mismatches(model, captured, K_list=None, b_list=None) -> list:
 DELTA = 1e-6       # the upward nudge of the half step, in steps, that makes the float forward break ties up
 
 
+@torch.no_grad()
+def pinned_double_copy(model):
+    """A float64 copy of the model whose weights and biases are the exported integers times their scales, so its
+    forward rounds to exactly those integers: re-deriving them in float64 rounds a weight within float32 error of a
+    half step differently (15 of several million on the L = 2 network trained at lr 0.05)."""
+    m64 = copy.deepcopy(model).double().eval()
+    set_tied_units(model), set_tied_units(m64)
+    for c32, c64 in zip([m for m in model.body if isinstance(m, TiedQATConv2d)],
+                        [m for m in m64.body if isinstance(m, TiedQATConv2d)]):
+        c64.adapt_q = None
+        c64.weight.copy_(c32.integer_weights().double() * c64.scale())
+        c64.bias_f.copy_(c32.integer_bias().double() * c64.rho())
+    return m64
+
+
+def exact_pixels(model, x):
+    """The k-bit pixels in float64, rebuilt from their integers p = round(x (2^k - 1)): the loader's float32
+    p / (2^k - 1) is inexact, and that error put a layer-0 tie of the L = 2 network 1e-6 of a step off."""
+    k = int(model.pixel_bits)
+    if k == 0:
+        return x.double()
+    q = 2 ** k - 1
+    return torch.round(x.double() * q) / q
+
+
 def forward_ties_up(model, x, delta=None):
-    """The model's own forward in float64, every QCFS activation computing floor(clip(z / lambda, 0, 1) L + 1/2 +
+    """The model's own forward in float64 on the exported integers (pinned_double_copy), every QCFS activation computing floor(clip(z / lambda, 0, 1) L + 1/2 +
     delta) / L * lambda (delta = DELTA: the integer rule's round-half-up); the model itself is left untouched."""
     delta = DELTA if delta is None else delta
-    m64 = copy.deepcopy(model).double().eval()
+    m64 = pinned_double_copy(model)
     for act in m64.body:
         if hasattr(act, "thresh") and hasattr(act, "L"):
             def f(z, act=act):
                 t = act.thresh
                 return torch.floor(torch.clamp(z / t, 0, 1) * act.L + 0.5 + delta) / act.L * t
             act.forward = f
-    return m64(x.double())
+    return m64(exact_pixels(model, x))
 
 
 def _batches(a, loaders):
