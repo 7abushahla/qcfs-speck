@@ -60,12 +60,12 @@ DONE=()
 FAILED=()
 
 # ---------------------------------------------------------------- arm 1/1
-OUTP="results/stage1-lr005/vgg16_speck_if_L2_k5_s42_float_bnref.pth"
+OUTP="results/stage1/vgg16_speck_if_L2_k5_s42_float_bnref.pth"
 if [[ -f "$OUTP" ]]; then
     echo "[skip] QCFS-vgg16_speck-L2-s42-k5: $OUTP exists"; DONE+=("QCFS-vgg16_speck-L2-s42-k5")
 else
     echo "[run] QCFS-vgg16_speck-L2-s42-k5 at $(date '+%F %T')"
-    mkdir -p "results/stage1-lr005"
+    mkdir -p "results/stage1"
     if "$ENV_PY" -u scripts/train_speck.py \
         --arch=vgg16_speck \
         --mode=if \
@@ -80,7 +80,7 @@ else
         --lr=0.05 \
         --wd=0.0005 \
         --workers=0 \
-        --out-dir="results/stage1-lr005" \
+        --out-dir="results/stage1" \
         --det && [[ -f "$OUTP" ]]; then
         DONE+=("QCFS-vgg16_speck-L2-s42-k5")
     else
