@@ -126,8 +126,41 @@ def layers_from_model(model, planes: bool = True) -> list:
     return layers
 
 
-def layers_from_checkpoint(path, mode: str = "if") -> list:
-    """Rebuild the deployable network from a train_speck.py QAT checkpoint and return its integer layers."""
+CEIL = 32767            # the largest int16 membrane state
+OUTPUT_MARGIN = 0.8     # the output layer's calibrated extreme is placed at this fraction of the ceiling
+
+
+def output_scale_factor(extreme: float, margin: float = OUTPUT_MARGIN) -> float:
+    """The factor that places the output layer's calibrated state extreme at margin * CEIL; 1 when it already fits."""
+    return min(1.0, margin * CEIL / max(float(extreme), 1.0))
+
+
+def normalize_output_layer(layers: list, extreme: float, margin: float = OUTPUT_MARGIN) -> tuple:
+    """Scale the output layer's threshold, kernel and bias together so its state stays inside int16.
+
+    Nothing follows the output layer, so its integer scale Theta is free: the readout Theta c + v(T) - Theta / 2 is
+    the window drive, proportional to the scale, and the decision is unchanged up to the rounding of the scaled
+    integers. The trained scale fills int8 and, on the two-stage networks of 19 October, drives the winning class past
+    the ceiling within one step on about 15 percent of images, where the chip fires once and loses the state (readout
+    82.20 instead of 94.55 at L = 4 on 2000 images; at a factor of 0.4, 94.55 and no decision changed). This is
+    conversion's normalization (Diehl et al. 2015, Rueckauer et al. 2017) applied to the one layer that needs it,
+    after training. Returns the new list (the other layers shared) and the factor actually applied, theta' / theta,
+    with theta' even."""
+    out = layers[-1]
+    f = output_scale_factor(extreme, margin)
+    if f >= 1.0:
+        return list(layers), 1.0
+    theta = max(2, int(out.theta * f) // 2 * 2)
+    real = theta / out.theta
+    w = torch.round(out.w.double() * real).clamp(-127, 127).long()
+    bias = torch.round(out.bias.double() * real).long()
+    return list(layers[:-1]) + [replace(out, w=w, theta=theta, v0=theta // 2, bias=bias)], real
+
+
+def layers_from_checkpoint(path, mode: str = "if", normalize_output: bool = True) -> list:
+    """Rebuild the deployable network from a train_speck.py QAT checkpoint and return its integer layers. With
+    normalize_output the output layer is scaled by normalize_output_layer from the record's calibration (its
+    state_min and state_max on the calibration images); a record without one leaves the layers as trained."""
     from qcfs_equiv_models import build_qcfs_equiv_model
     ck = torch.load(path, map_location="cpu", weights_only=False)
     rec = ck["record"]
@@ -136,4 +169,9 @@ def layers_from_checkpoint(path, mode: str = "if") -> list:
     from Models.speck import load_state_dict_compat
     load_state_dict_compat(net, ck["state_dict"])
     net.eval()
-    return layers_from_model(net)
+    layers = layers_from_model(net)
+    cal = rec.get("calibration")
+    if normalize_output and cal and cal[-1].get("layer") == layers[-1].name:
+        extreme = max(abs(int(cal[-1]["state_min"])), abs(int(cal[-1]["state_max"])))
+        layers, _ = normalize_output_layer(layers, extreme)
+    return layers
