@@ -6,7 +6,8 @@ follow it):
 
   stage 1  --stage float --act qcfs --norm bn at the target L: QCFS from random initialization, float weights, batch
            norm live, the thresholds calibrated from the first batch, 300 epochs of SGD at lr 0.1 (cosine), weight
-           decay 5e-4 on everything including the thresholds, batch 300, the 5-bit input. This is the QCFS training of
+           decay 5e-4 on everything including the thresholds, batch 300, the 5-bit input; lr 0.05 at L = 2, where 0.1
+           collapsed in every run, ours and the QCFS release, which itself uses 0.05 for CIFAR-100. This is the QCFS training of
            Bu et al. with the first-batch threshold calibration as the only deviation (QCFS starts every threshold at
            8.0). No --theta-guard: the guard pinned the thresholds at the floor and killed the L = 2 runs it was meant
            to save. The record counts the thresholds that ended negative (negative_thresholds).
@@ -14,7 +15,8 @@ follow it):
            et al.'s static folding), canonicalize the sign of any negative threshold (an exact reparameterization,
            see Models.speck.canonicalize_threshold_signs, recorded as sign_canonicalized_layers), choose each layer's
            even integer threshold from its weights (max |W| at the integer range, ai8x's output shift transposed),
-           switch the threshold-tied per-tensor int8 weight quantizer on, and fine-tune for 30 epochs at lr 0.003.
+           switch the threshold-tied per-tensor int8 weight quantizer on, and fine-tune for 30 epochs at lr 0.003, keeping
+           the last epoch (stage 1 keeps its best validation epoch).
            The validation accuracy right after the switch, before any fine-tuning, is val_acc_before_qat.
 
 The ReLU-anchor order (--act relu, one anchor at L = 15 for every L, then 100 epochs of joint QAT) is kept as the
@@ -209,6 +211,7 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
     opt = torch.optim.SGD(param_groups(model, wd, guard), lr=lr, momentum=0.9)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(epochs, 1))
     best = dict(val=-1.0, epoch=-1, state=None)
+    last = None
     curve = []
     for ep in range(epochs):
         model.train()
@@ -240,7 +243,10 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
             f"val {val:.2f}  ({time.time() - t0:.0f}s)  thr {[round(t, 3) for t in thr]} neg {sum(t < 0 for t in thr)}")
         if val > best["val"]:
             best = dict(val=val, epoch=ep + 1, state={k: v.detach().clone() for k, v in model.state_dict().items()})
-    return dict(best=best, curve=curve)
+    if epochs:
+        last = dict(val=curve[-1]["val_acc"], epoch=epochs,
+                    state={k: v.detach().clone() for k, v in model.state_dict().items()})
+    return dict(best=best, last=last, curve=curve)
 
 
 _COMPACT = ("layer", "theta", "B_cal", "B", "B_static", "feasible_cal", "feasible_static", "state_min",
@@ -420,9 +426,13 @@ def run(argv=None, loaders=None, log=print) -> dict:
 
     res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log,
                        guard=a.theta_guard, floor=a.theta_floor, on_epoch=flush)
-    best = res["best"]
-    if a.stage == "qat" and best["val"] < rec["val_acc_before_qat"]:
-        best = dict(val=rec["val_acc_before_qat"], epoch=0, state=start)
+    # stage 1 keeps its best validation epoch; stage 2, a fine-tune whose cosine rate reaches zero at its last
+    # epoch, keeps the last one (the best of 30 noisy validation scores picked epoch 2 of the unguarded L = 4 check)
+    rec["selection"] = "last" if a.stage == "qat" else "best"
+    if a.stage == "qat":
+        best = res["last"] or dict(val=rec["val_acc_before_qat"], epoch=0, state=start)     # N = 0: the switch
+    else:
+        best = res["best"]
     model.load_state_dict(best["state"])
     if a.stage == "qat":
         rec["theta_ints"] = freeze_theta_ints(model)  # the loaded buffers hold the selected epoch's values

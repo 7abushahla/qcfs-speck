@@ -765,6 +765,25 @@ def test_train_epochs_reports_every_epoch_and_run_flushes_the_record():
         assert "thr" in ep and "neg 0" in ep
 
 
+def test_stage_two_keeps_the_last_epoch():
+    # stage 2 is a fine-tune whose cosine rate reaches zero at its last epoch; the best of 30 noisy validation
+    # scores picked epoch 2 of the unguarded L = 4 check (94.48 against the pilot's 95.03 at an equal curve), so
+    # the stage keeps the last epoch; stage 1 keeps the best validation epoch, as before
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from train_speck import run
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                 "--epochs", "1", "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        assert f["selection"] == "best"
+        q = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--epochs", "3", "--lr", "0.05",
+                 "--init-from", f["ckpt"], "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        assert q["selection"] == "last" and q["best_epoch"] == 3
+        assert q["best_val_acc"] == q["curve"][-1]["val_acc"]
+        assert [round(t, 6) for t in q["thresholds"]] == q["curve"][-1]["thresholds"]      # the curve keeps 6 decimals
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
