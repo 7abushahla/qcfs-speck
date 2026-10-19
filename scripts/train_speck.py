@@ -19,8 +19,9 @@ follow it):
 
 The ReLU-anchor order (--act relu, one anchor at L = 15 for every L, then 100 epochs of joint QAT) is kept as the
 matrix recipe of 14 October; at L = 4 it gave the same quantized ANN as stage 1 and about three times the uneven
-error at T = L (one seed; three seeds pending). The record is flushed after every epoch (status "running", then
-"done"), and every epoch line carries the thresholds.
+error at T = L (one seed; three seeds pending). The record is flushed after every epoch to <tag>.partial.json
+(status "running"); <tag>.json appears only when the run ends (status "done"), since the launchers take it as the sign
+an arm is finished. Every epoch line carries the thresholds.
 
 Selection uses the val5000 split; the test set is evaluated once, on the selected checkpoint. Outputs
 <out-dir>/<arch>_<mode>_L<L>_k<k>_s<seed>_<stage>.{pth,json}; the .pth of the qat stage loads into the deployable
@@ -412,9 +413,10 @@ def run(argv=None, loaders=None, log=print) -> dict:
     if a.theta_guard and a.stage == "float":
         clamp_thresholds(model, a.theta_floor)
     record_path = out_dir / f"{tag}.json"
+    partial_path = out_dir / f"{tag}.partial.json"      # the launchers take <tag>.json as the sign an arm is done
 
     def flush(curve, status="running"):
-        record_path.write_text(json.dumps(dict(rec, curve=curve, status=status), indent=1))
+        partial_path.write_text(json.dumps(dict(rec, curve=curve, status=status), indent=1))
 
     res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log,
                        guard=a.theta_guard, floor=a.theta_floor, on_epoch=flush)
@@ -457,6 +459,7 @@ def run(argv=None, loaders=None, log=print) -> dict:
         rec["test_snn_acc"] = snn_accuracy(model, a.mode, a.arch, a, loaders["test"], device)
     rec["status"] = "done"
     record_path.write_text(json.dumps(rec, indent=1))
+    partial_path.unlink(missing_ok=True)
     log(f"[{tag}] best val {rec['best_val_acc']:.2f} (epoch {rec['best_epoch']}), test {rec['test_acc']:.2f}"
         + (f" (represented {rec['test_acc_represented']:.2f}, tied neurons {rec['tied_fraction'] * 100:.3f} %)"
            if "test_acc_represented" in rec else "")

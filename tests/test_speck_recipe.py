@@ -748,12 +748,16 @@ def test_train_epochs_reports_every_epoch_and_run_flushes_the_record():
         def log(s):
             lines.append(s)
             if "epoch 1/2" in s:
-                js = list(Path(d).glob("*.json"))
+                # the running record is a separate file: the launchers take <tag>.json as the sign an arm is done,
+                # so it must not exist before the run ends
+                assert not list(Path(d).glob("*_float_bnref.json"))
+                js = list(Path(d).glob("*.partial.json"))
                 assert len(js) == 1, "the record is written after the first epoch"
                 partial.update(json.loads(js[0].read_text()))
 
         f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "qcfs",
                  "--epochs", "2", "--out-dir", d, "--snn-T", "0"], loaders=loaders, log=log)
+        assert not list(Path(d).glob("*.partial.json")) and len(list(Path(d).glob("*.json"))) == 1
         assert partial["status"] == "running" and len(partial["curve"]) == 1
         assert len(partial["curve"][0]["thresholds"]) == 7
         assert f["status"] == "done"
