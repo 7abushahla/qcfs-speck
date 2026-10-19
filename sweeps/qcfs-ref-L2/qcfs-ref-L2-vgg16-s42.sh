@@ -13,7 +13,8 @@
 # The QCFS reference code (ANN_SNN_QCFS, github.com/putshua/SNN_conversion_QCFS, commit eca136b), unmodified,
 # VGG-16 on CIFAR-10 at L = 2, seed 42, its own defaults (batch 300, lr 0.1, wd 5e-4, 300 epochs, cosine).
 # The only accommodations: lowercase symlinks models -> Models and preprocess -> Preprocess (its imports are
-# lowercase), and CIFAR-10 at its hard-coded ~/datasets. Question: does the reference collapse at L = 2 here?
+# lowercase), CIFAR-10 at its hard-coded ~/datasets, and a stub cv2 module on PYTHONPATH (Models/layer.py
+# imports cv2.mean, never used; the env has no OpenCV). Question: does the reference collapse at L = 2 here?
 # Hand-written (make_sweep has no external-code stage). Submit from the qcfs-speck repository root.
 
 set -u
@@ -42,5 +43,7 @@ export CUBLAS_WORKSPACE_CONFIG=:4096:8
 REF=/shared/b00090279/qcfs-ref
 cd "$REF" || { echo "[FATAL] $REF missing"; exit 1; }
 [[ -L models && -L preprocess ]] || { echo "[FATAL] import symlinks missing"; exit 1; }
+mkdir -p "$REF/_stubs" && echo "mean = None  # unused import in Models/layer.py" > "$REF/_stubs/cv2.py"
+export PYTHONPATH="$REF/_stubs${PYTHONPATH:+:$PYTHONPATH}"
 "$ENV_PY" -u main_train.py -data cifar10 -arch vgg16 -L 2 -b 300 --lr 0.1 -wd 5e-4 --epochs 300 --seed 42 \
     -dev 0 -suffix ref42 && echo "Done." || { echo "[FAIL]"; exit 1; }
