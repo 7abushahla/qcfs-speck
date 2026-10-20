@@ -157,6 +157,53 @@ def normalize_output_layer(layers: list, extreme: float, margin: float = OUTPUT_
     return list(layers[:-1]) + [replace(out, w=w, theta=theta, v0=theta // 2, bias=bias)], real
 
 
+@torch.no_grad()
+def normalize_for_completion(model, images, T: int, margin: float = OUTPUT_MARGIN, passes: int = 20,
+                             device="cpu") -> list:
+    """Lower the integer threshold of each hidden layer whose whole-window state under completion would leave int16.
+
+    Completion holds a layer at the raised threshold for the whole window, so its state reaches theta/2 + K X + T b
+    before the first test, and a full count of T spikes needs about (T - 1/2) Theta; per-step control needs about one
+    Theta. On VGG-16 the wide layers have large Theta (fc1 10,216 at L = 4, so 35,756 for a full count) and the states
+    of conv11 and the classifier reach 1.1 to 3.3 times the ceiling. The remedy is the weight and threshold
+    normalization of conversion: Diehl et al. (2015), data-based (the observed maximum, not the model-based worst
+    case), in Rueckauer et al.'s (2017) terms max-norm, with the extremes measured on the SNN's own states under this
+    schedule as Sengupta et al.'s (2019) Spike-Norm measures the SNN's own inputs. Per hidden layer
+        f = min(1, margin * 32767 / max(comp_max, -comp_min), margin * 32767 / ((T - 1/2) Theta)),
+    Theta takes the even value at or below f Theta, and the weights and bias are re-rounded from the float model at the
+    new scale (TiedQATConv2d's scale is lambda / (Theta u_in)); lambda and the next layer's input unit are unchanged, so
+    the layer's counts change only by that rounding. Repeated until no threshold changes (the rounding moves the
+    extremes, so one pass can land a few units above the margin), at most `passes` times. The output
+    layer is left to normalize_output_layer. images: k-bit integer images [3, H, W]. Returns one row per change."""
+    import sys
+    from pathlib import Path
+    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from completion_range import extremes
+    from Models.speck import TiedQATConv2d, _record_thetas
+    k = int(model.pixel_bits)
+    convs = [m for m in model.body if isinstance(m, TiedQATConv2d)]
+    log = []
+    for _ in range(passes):
+        layers = layers_from_model(model)
+        _, _, cmax, cmin = extremes(layers, images, T, k, device)
+        changed = False
+        for l, (conv, L) in enumerate(zip(convs[:-1], layers[:-1])):
+            ext = max(cmax[l], -cmin[l])
+            f = min(1.0, margin * CEIL / max(ext, 1.0), margin * CEIL / ((T - 0.5) * L.theta))
+            new = max(2, int(conv.theta_int * f) // 2 * 2)
+            if f < 1.0 and new < conv.theta_int:
+                log.append(dict(layer=L.name, theta=conv.theta_int, new=new, factor=round(new / conv.theta_int, 4)))
+                conv.adapt_q = None
+                conv.theta_int = new
+                changed = True
+        if not changed:
+            break
+    _record_thetas(model, [c.theta_int for c in convs])
+    return log
+
+
 def layers_from_checkpoint(path, mode: str = "if", normalize_output: bool = True) -> list:
     """Rebuild the deployable network from a train_speck.py QAT checkpoint and return its integer layers. With
     normalize_output the output layer is scaled by normalize_output_layer from the record's calibration (its
