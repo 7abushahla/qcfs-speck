@@ -3,7 +3,7 @@
 The runner and the Specksim backend need only the integer layers (kernel, bias, Theta, v0, geometry, pooling) and the
 k-bit images. The Speck environment lacks the training stack and torchvision, so the conversion runs where the
 training stack is (CPU only) and the file is copied over:
-  python Speck/run/export_layers.py <checkpoint.pth> <out.pt> [--n 10] [--offset 0]
+  python Speck/run/export_layers.py <checkpoint.pth> <out.pt> [--n 10] [--offset 0] [--completion-T T]
 Load it with load_layers(path) -> (layers, images, labels, k, meta).
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ for _p in ("QCFS", "QCFSActQ", "common", "Speck", "scripts"):
 FIELDS = ("name", "w", "theta", "v0", "stride", "pad", "in_hw", "out_hw", "pool_after", "bias")
 
 
-def export(ckpt, out, n=10, offset=0):
+def export(ckpt, out, n=10, offset=0, completion_T=None, cal_n=250):
     from torchvision import datasets, transforms
     from deploy.layers import layers_from_checkpoint
     from deploy.reference import predict_logits, reference_logits
@@ -32,7 +32,12 @@ def export(ckpt, out, n=10, offset=0):
     ck = torch.load(ckpt, map_location="cpu", weights_only=False)
     k = int(ck["record"]["args"]["k"])
     arch = ck["record"]["args"]["arch"]
-    layers = layers_from_checkpoint(ckpt)
+    if completion_T:
+        # one network for both schedules: hidden layers normalized for completion at this horizon
+        from sweep_cifar10 import get_cal_images
+        layers = layers_from_checkpoint(ckpt, completion=(get_cal_images(k, cal_n), completion_T))
+    else:
+        layers = layers_from_checkpoint(ckpt)
     ds = datasets.CIFAR10(default_cifar10_root(), train=False, download=False, transform=transforms.ToTensor())
     idx = list(range(offset, offset + n))
     imgs = torch.stack([quantize_pixels(ds[i][0], k) for i in idx]).to(torch.uint8)
@@ -61,5 +66,9 @@ if __name__ == "__main__":
     ap.add_argument("out")
     ap.add_argument("--n", type=int, default=10)
     ap.add_argument("--offset", type=int, default=0)
+    ap.add_argument("--completion-T", type=int, default=None,
+                    help="normalize the hidden layers for completion at this horizon (needed on VGG-16, where the "
+                         "deep layers' whole-window states leave int16); the exported network serves both schedules")
+    ap.add_argument("--cal-n", type=int, default=250, help="calibration images from cal1000 for the normalization")
     a = ap.parse_args()
-    export(a.checkpoint, a.out, a.n, a.offset)
+    export(a.checkpoint, a.out, a.n, a.offset, a.completion_T, a.cal_n)

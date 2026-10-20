@@ -152,3 +152,23 @@ def test_lowering_a_hidden_threshold_is_exact_when_the_weights_are_representable
     for im, ref in zip(imgs[:3], c0):
         got = represented_counts(after, im, T, k)
         assert all(torch.equal(a, b) for a, b in zip(got, ref))
+
+
+def test_layers_from_checkpoint_normalizes_for_completion_when_given_images():
+    from train_speck import run
+    from deploy.layers import layers_from_checkpoint, CEIL
+    from completion_range import extremes
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                 "--epochs", "1", "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        q = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
+                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        imgs = loaders["cal"]
+        plain = layers_from_checkpoint(q["ckpt"])
+        _, _, cmax, cmin = extremes(plain, imgs, 3, 4, "cpu")
+        margin = 0.5 * max(max(a, -b) for a, b in zip(cmax[:-1], cmin[:-1])) / CEIL
+        norm = layers_from_checkpoint(q["ckpt"], completion=(imgs, 3), completion_margin=margin)
+        assert any(a.theta < b.theta for a, b in zip(norm[:-1], plain[:-1]))
+        _, _, cmax2, cmin2 = extremes(norm, imgs, 3, 4, "cpu")
+        assert all(max(a, -b) <= margin * CEIL for a, b in zip(cmax2[:-1], cmin2[:-1]))

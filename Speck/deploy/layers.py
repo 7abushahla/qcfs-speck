@@ -204,10 +204,13 @@ def normalize_for_completion(model, images, T: int, margin: float = OUTPUT_MARGI
     return log
 
 
-def layers_from_checkpoint(path, mode: str = "if", normalize_output: bool = True) -> list:
+def layers_from_checkpoint(path, mode: str = "if", normalize_output: bool = True, completion=None,
+                           completion_margin: float = OUTPUT_MARGIN) -> list:
     """Rebuild the deployable network from a train_speck.py QAT checkpoint and return its integer layers. With
     normalize_output the output layer is scaled by normalize_output_layer from the record's calibration (its
-    state_min and state_max on the calibration images); a record without one leaves the layers as trained."""
+    state_min and state_max on the calibration images); a record without one leaves the layers as trained. With
+    completion = (images, T), the hidden layers are first normalized for the completion schedule at horizon T on those
+    k-bit calibration images (normalize_for_completion), so one exported network serves both schedules."""
     from qcfs_equiv_models import build_qcfs_equiv_model
     ck = torch.load(path, map_location="cpu", weights_only=False)
     rec = ck["record"]
@@ -216,9 +219,24 @@ def layers_from_checkpoint(path, mode: str = "if", normalize_output: bool = True
     from Models.speck import load_state_dict_compat
     load_state_dict_compat(net, ck["state_dict"])
     net.eval()
+    out_extreme = 0
+    if completion is not None:
+        images, T = completion
+        normalize_for_completion(net, images, int(T), margin=completion_margin)
     layers = layers_from_model(net)
+    if completion is not None:
+        # the output layer also holds its whole window under completion, above its per-step state
+        import sys
+        from pathlib import Path
+        scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+        if scripts not in sys.path:
+            sys.path.insert(0, scripts)
+        from completion_range import extremes
+        _, _, cmax, cmin = extremes(layers, images, int(T), int(net.pixel_bits), "cpu")
+        out_extreme = max(cmax[-1], -cmin[-1])
     cal = rec.get("calibration")
     if normalize_output and cal and cal[-1].get("layer") == layers[-1].name:
-        extreme = max(abs(int(cal[-1]["state_min"])), abs(int(cal[-1]["state_max"])))
-        layers, _ = normalize_output_layer(layers, extreme)
+        out_extreme = max(out_extreme, abs(int(cal[-1]["state_min"])), abs(int(cal[-1]["state_max"])))
+    if normalize_output and out_extreme:
+        layers, _ = normalize_output_layer(layers, out_extreme)
     return layers
