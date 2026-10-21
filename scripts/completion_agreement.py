@@ -7,7 +7,10 @@ against, run here on many images without either. Per image it records whether co
 represented ANN's (exact at T = L by the corollary when nothing saturates) and whether per-step control's equals the
 ordinary SNN's, and counts the output neurons that saturated.
 
-    python scripts/completion_agreement.py <stage-2 checkpoint> --T 4 --n 500 [--normalize] [--cal-n 250]
+    python scripts/completion_agreement.py <stage-2 checkpoint> --T 4 --n 500 [--normalize] [--cal-n 250] [--start S]
+
+--start S takes images [S, S + n) of the test set instead of the first n, for shards of one run on separate CPU
+jobs; the file name then carries the range, and scripts/merge_completion_shards.py sums the shards.
 
 --normalize exports the network with the hidden layers normalized for completion on the first --cal-n images of
 cal1000 (deploy.layers.normalize_for_completion) and the output layer scaled from the larger of its per-step and
@@ -61,16 +64,17 @@ def agreement(layers, images, labels, T: int, k: int, log=None) -> dict:
                 f"{100 * hit['ordinary'] / m:.2f}, per-step {100 * hit['step'] / m:.2f} ({r['step_vs_ordinary']} differ), "
                 f"saturated outputs {r['completion_saturated']} / {r['step_saturated']}")
     n = len(images)
-    r.update(n=n, **{f"acc_{key}": round(100 * v / max(n, 1), 2) for key, v in hit.items()})
+    r.update(n=n, hits=dict(hit), **{f"acc_{key}": round(100 * v / max(n, 1), 2) for key, v in hit.items()})
     return r
 
 
-def _test_images(n, k, root):
+def _test_images(n, k, root, start=0):
+    """Test images [start, start + n) in the stored order, as k-bit integer images, with their labels."""
     from input_quant import quantize_pixels
     with open(root / "cifar-10-batches-py" / "test_batch", "rb") as f:
         d = pickle.load(f, encoding="bytes")
-    x = torch.tensor(np.asarray(d[b"data"][:n]).reshape(-1, 3, 32, 32))
-    return [quantize_pixels(x[i].float() / 255, k) for i in range(n)], torch.tensor(d[b"labels"][:n])
+    x = torch.tensor(np.asarray(d[b"data"][start:start + n]).reshape(-1, 3, 32, 32))
+    return [quantize_pixels(x[i].float() / 255, k) for i in range(len(x))], torch.tensor(d[b"labels"][start:start + n])
 
 
 def main():
@@ -80,6 +84,7 @@ def main():
     ap.add_argument("--n", type=int, default=500)
     ap.add_argument("--normalize", action="store_true")
     ap.add_argument("--cal-n", type=int, default=250)
+    ap.add_argument("--start", type=int, default=None, help="first test image of a shard; the file name carries the range")
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "results" / "completion_agreement"))
     a = ap.parse_args()
     from deploy.layers import layers_from_checkpoint, layers_from_model
@@ -93,11 +98,14 @@ def main():
                for p, q in zip(plain, layers) if p.theta != q.theta]
     tag = pathlib.Path(a.checkpoint).stem + ("_normalized" if a.normalize else "")
     print(f"[{tag} T={a.T}] thresholds changed: {changes or 'none'}", flush=True)
-    imgs, ys = _test_images(a.n, k, default_cifar10_root())
+    start = a.start or 0
+    imgs, ys = _test_images(a.n, k, default_cifar10_root(), start=start)
     r = agreement(layers, imgs, ys, a.T, k, log=lambda s: print(s, flush=True))
-    r.update(checkpoint=str(a.checkpoint), T=a.T, normalized=a.normalize, cal_n=a.cal_n, threshold_changes=changes)
+    r.update(checkpoint=str(a.checkpoint), T=a.T, normalized=a.normalize, cal_n=a.cal_n, threshold_changes=changes,
+             start=start)
     out = pathlib.Path(a.out_dir); out.mkdir(parents=True, exist_ok=True)
-    (out / f"{tag}_T{a.T}.json").write_text(json.dumps(r, indent=1))
+    name = f"{tag}_T{a.T}" + (f"_{start}-{start + len(imgs)}" if a.start is not None else "")
+    (out / f"{name}.json").write_text(json.dumps(r, indent=1))
     print(f"[{tag} T={a.T}] {json.dumps({x: r[x] for x in r if x not in ('threshold_changes', 'checkpoint')})}")
 
 
