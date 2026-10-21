@@ -46,6 +46,7 @@ def main():
     ap.add_argument("--light-reset", action="store_true", help="per-image reset by events, no reconfiguration")
     ap.add_argument("--pipeline", action="store_true", help="step schedule with the cores' phases overlapped (host routing)")
     ap.add_argument("--save-counts", action="store_true", help="also write every core's per-step counts (npz)")
+    ap.add_argument("--save-log", action="store_true", help="also write every phase's record (timing, stamps) per image")
     ap.add_argument("--out-dir", default="results/exec")
     ap.add_argument("--tag", default="")
     a = ap.parse_args()
@@ -73,16 +74,19 @@ def main():
         t1 = time.time()
         try:
             out = r.run(imgs[i], a.T, compare_states=False)
+            t_run = time.time() - t1
         except BarrierError as e:
             rows.append(dict(image=i, label=int(labels[i]), barrier_error=str(e), seconds=round(time.time() - t1, 2)))
             chip.late.clear(); chip.lags.clear()
             print(rows[-1], flush=True)
             continue
         logits = np.asarray(out["readout"]["logits"])
+        t2 = time.time()
         if a.schedule == "completion":
             chk = completion_check(dep, imgs[i], out["counts"], a.T, k, logits)
         else:
             chk = step_check(r.cores, image_planes(imgs[i], k), out["counts"], a.T, logits)
+        t_cmp = time.time() - t2
         hm = [p["host_ms"] for p in out["log"] if p.get("host_ms") is not None]
         wm = [p["write_ms"] for p in out["log"] if p.get("write_ms") is not None]
         wall = [p["wall_ms"] for p in out["log"] if p.get("wall_ms") is not None]
@@ -93,7 +97,11 @@ def main():
                    markers_ok=bool(out["markers_ok"]), dead_spikes=int(out["dead_spikes"]), phases=len(out["log"]),
                    host_ms_median=float(np.median(hm)) if hm else None, host_ms_max=float(max(hm)) if hm else None,
                    write_ms_median=float(np.median(wm)) if wm else None, phase_wall_ms_sum=float(sum(wall)) if wall else None,
-                   lag_us_max=max(lags, default=None), late_spikes=len(chip.late), seconds=round(time.time() - t1, 2))
+                   lag_us_max=max(lags, default=None), late_spikes=len(chip.late), seconds=round(time.time() - t1, 2),
+                   seconds_run=round(t_run, 2), seconds_compare=round(t_cmp, 2),
+                   seconds_reset=round(getattr(chip, "last_reset_s", 0.0), 2), seconds_readout=round(getattr(r, "last_readout_s", 0.0), 2))
+        if a.save_log:
+            saved[f"log_img{i}"] = [[p.get(k_) for k_ in ("core", "step", "phase", "events", "host_ms", "wall_ms", "write_ms", "chip_us", "last_us", "t_issue", "t_done")] for p in out["log"]]
         chip.late.clear()
         if a.save_counts:
             for l in range(len(r.cores)):
@@ -119,8 +127,13 @@ def main():
                cores=[dict(layer=c.layer.name, cout=c.cout, out_hw=c.out_hw, theta=c.theta, holds=c.holds) for c in r.cores],
                summary=summary, rows=rows)
     path.write_text(json.dumps(doc, indent=1))
-    if a.save_counts:
-        np.savez_compressed(out_dir / f"{name}_counts.npz", **saved)
+    if a.save_counts or a.save_log:
+        logs = {k_: v for k_, v in saved.items() if k_.startswith("log_")}
+        cnts = {k_: v for k_, v in saved.items() if not k_.startswith("log_")}
+        if cnts:
+            np.savez_compressed(out_dir / f"{name}_counts.npz", **cnts)
+        if logs:
+            (out_dir / f"{name}_log.json").write_text(json.dumps(logs))
     print(json.dumps(summary), "->", path)
     chip.close()
 

@@ -161,6 +161,9 @@ class SpecksimBackend:
         self._spikes[core] += self.sim[core].phase(seq, self.thr[core])
         self._wall[core] += time.perf_counter() - t0
 
+    def poll_marker(self, core, drain=True):
+        return self.wait_marker(core)
+
     def wait_marker(self, core):
         sp, self._spikes[core] = self._spikes[core], []
         wall, self._wall[core] = self._wall[core], 0.0

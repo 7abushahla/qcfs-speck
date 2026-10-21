@@ -282,6 +282,12 @@ class Core:
         ky, kx = y + self.pad, x + self.pad
         return int(self.W[self.marker, ch, ky, kx]) if 0 <= ky < self.k and 0 <= kx < self.k else 0
 
+    def marker_contribs(self, events):
+        """marker_contrib of every event, skipping the ones whose window cannot reach (0, 0) (x or y beyond k - pad)."""
+        lim = self.k - self.pad
+        W, m, pad = self.W, self.marker, self.pad
+        return [int(W[m, ch, y + pad, x + pad]) if (x < lim and y < lim) else 0 for ch, x, y in events]
+
 
 def build_cores(layers, round_bias=False):
     """The cores of a network. A frame-shared bias (uniform plan) must already be a multiple of its frame count, as the
@@ -440,6 +446,9 @@ class ReferenceBackend:
     def send(self, core, events):
         self._spikes[core] += self.st[core].process(events)
 
+    def poll_marker(self, core, drain=True):
+        return self.wait_marker(core)
+
     def wait_marker(self, core):
         sp, self._spikes[core] = self._spikes[core], []
         m = self.cores[core].marker
@@ -532,7 +541,7 @@ class Runner:
             seq = ([self.held[l]] if self.held[l] is not None else []) + list(events[:-1])
         else:
             seq = list(events)
-        contrib = [c.marker_contrib(e) for e in seq]
+        contrib = c.marker_contribs(seq)
         if not contrib or contrib[-1] <= 0:
             raise ValueError(f"core {l}: the last event processed in the phase does not reach the marker")
         # the marker crosses at exactly the threshold (a state at or past it fires, also at the raised threshold), so no
@@ -603,7 +612,9 @@ class Runner:
                 routed = self._input_events(inputs, t)
                 for l, c in enumerate(self.cores):
                     routed = self._step_core(l, t, routed, out, compare_states)
+        _t0 = time.perf_counter()
         out["readout"] = self._readout(out, T)
+        self.last_readout_s = time.perf_counter() - _t0
         return out
 
     def _readout(self, out, T):
@@ -697,7 +708,7 @@ class Runner:
         """Arm and send one phase without waiting for its marker (the pipelined driver); _phase_end closes it."""
         c = self.cores[l]
         seq = ([self.held[l]] if self.held[l] is not None else []) + list(events[:-1]) if c.holds else list(events)
-        contrib = [c.marker_contrib(e) for e in seq]
+        contrib = c.marker_contribs(seq)
         if not contrib or contrib[-1] <= 0:
             raise ValueError(f"core {l}: the last event processed in the phase does not reach the marker")
         value = threshold - sum(contrib)
@@ -709,7 +720,7 @@ class Runner:
         """The phase's result if its marker has arrived, else None; raises BarrierError on a failed barrier."""
         c = self.cores[l]
         poll = getattr(self.backend, "poll_marker", None)
-        r = poll(l) if poll is not None else self.backend.wait_marker(l)
+        r = poll(l, drain=False) if poll is not None else self.backend.wait_marker(l)
         if r is None:
             return None
         fl = self._inflight.pop(l)
@@ -718,7 +729,7 @@ class Runner:
             raise BarrierError(f"core {l} ({getattr(self.backend, 'name', type(self.backend).__name__)}): {r['markers']} marker spikes, threshold {fl['threshold']}")
         rec = dict(threshold=fl["threshold"], events=len(fl["events"]), marker_ok=r["ok"], host_ms=r["host_ms"],
                    chip_us=r["chip_us"], last_us=r.get("last_us"), wall_ms=1e3 * (time.perf_counter() - fl["t0"]),
-                   write_ms=r.get("write_ms"))
+                   write_ms=r.get("write_ms"), t_issue=fl["t0"], t_done=time.perf_counter())
         return r["spikes"], rec
 
     def _run_pipelined(self, inputs, T, out):
@@ -734,16 +745,24 @@ class Runner:
         for step in range(T):
             routed[0][step] = self._input_events(inputs, step)
         sp1 = [None] * nL
+        tails, orders = [], []
+        for c in self.cores:                      # the constant events of each core's phases, built once per image
+            order, h = c.frame_order(c.plan.check), c.holds
+            orders.append(order)
+            tails.append(c.plan.raised + c.settle() + [c.mark_event()] + ([order[0]] if h else []))
         while any(t[l] < T for l in range(nL)):
             progressed = False
             for l, c in enumerate(self.cores):
                 if stage[l] is None and t[l] < T and t[l] in routed[l]:
-                    data = list(routed[l].pop(t[l]))
-                    order, h = c.frame_order(c.plan.check), c.holds
-                    ev = data + c.plan.raised + c.settle() + [c.mark_event()] + ([order[0]] if h else [])
+                    data = routed[l].pop(t[l])
+                    order = orders[l]
+                    ev = list(data) + tails[l]
                     self._phase_begin(l, ev, RAISED)
                     stage[l] = ("data", len(data), order)
                     progressed = True
+            drain_all = getattr(self.backend, "drain_all", None)
+            if drain_all is not None:
+                drain_all()                       # one read of the output for every core, then each is inspected
             for l, c in enumerate(self.cores):
                 if stage[l] is None:
                     continue

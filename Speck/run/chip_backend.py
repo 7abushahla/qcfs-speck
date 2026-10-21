@@ -171,6 +171,8 @@ class ChipBackend:
             self.addr.append((a, idx))
         self._pending = [[] for _ in cores]
         self._t0s = [None] * len(cores)
+        self._n_sent_by, self._write_ms_by = [None] * len(cores), [None] * len(cores)
+        self._seen = [None] * len(cores)              # poll_marker: (time the marker was seen, spikes pending then)
         time.sleep(0.5)
         self.registers_ok = self._check_registers()
         self.holds = self._measure_holds()
@@ -249,6 +251,7 @@ class ChipBackend:
 
     # ------------------------------------------------------------------ the backend interface
     def reset(self):
+        _t0 = time.perf_counter()
         if self.light_reset and self._configured:
             # the thresholds back to the raised value on every core (the configuration's value), then the states
             for l in range(len(self.cores)):
@@ -280,6 +283,7 @@ class ChipBackend:
         self.thr = [RAISED] * len(self.cores)
         self._pending = [[] for _ in self.cores]
         self.late, self.lags, self.dead_spikes = [], [], 0
+        self.last_reset_s = time.perf_counter() - _t0
 
     def set_threshold(self, l, value):
         self.inbuf.write(reg_events(self.order[l], int(value)))
@@ -299,21 +303,24 @@ class ChipBackend:
         self._t0 = time.perf_counter()
         self._t0s[l] = self._t0                       # per core, for phases of several cores in flight
         self._n_sent = len(events)
+        self._n_sent_by[l] = len(events)
         if events and self.stamp_us:
             self.sw.reset()                           # the sequencer holds each event until the stopwatch reaches its stamp
             self.inbuf.write([spike(core, self.in_phys(l, int(ch)), int(x), int(y), self.stamp_us + self.stamp_step * i)
                               for i, (ch, x, y) in enumerate(events)])
         elif events:
-            cache = self._spike_cache
-            out = []
-            for ch, x, y in events:
-                key = (core, int(ch), int(x), int(y))
-                e = cache.get(key)
-                if e is None:
-                    e = cache[key] = spike(core, self.in_phys(l, key[1]), key[2], key[3])
-                out.append(e)
+            cache = self._spike_cache.get(l)
+            if cache is None:                      # every (channel, x, y) of the core, built once
+                c = self.cores[l]
+                cache = self._spike_cache[l] = {(ch, x, y): spike(core, self.in_phys(l, ch), x, y)
+                                                for ch in range(c.nin) for y in range(c.in_hw) for x in range(c.in_hw)}
+            try:
+                out = [cache[e] for e in events]
+            except KeyError:                       # an event outside the map (never expected): build it
+                out = [cache.get(e) or spike(core, self.in_phys(l, int(e[0])), int(e[1]), int(e[2])) for e in events]
             self.inbuf.write(out)
         self.write_ms = 1e3 * (time.perf_counter() - self._t0)   # the host's write of the phase's events
+        self._write_ms_by[l] = self.write_ms
 
     def _collect(self, ev):
         for e in ev:
@@ -376,26 +383,37 @@ class ChipBackend:
         others = [k for k, p in enumerate(self._pending) if p]
         return dict(ok=found and len(mk) == 1, markers=len(mk), host_ms=host_ms, chip_us=mk[0] if mk else None,
                     spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag, last_us=last_us,
-                    write_ms=getattr(self, "write_ms", None), n_sent=getattr(self, "_n_sent", None))
+                    write_ms=self._write_ms_by[l], n_sent=self._n_sent_by[l])
 
-    def poll_marker(self, l):
-        """Non-blocking wait_marker for phases of several cores in flight: one drain; the phase's result once its
-        marker has arrived and one further drain found nothing more for the core, else None; a timed-out phase
-        returns a failed result."""
+    def poll_marker(self, l, drain=True, quiet_s=0.0005):
+        """Non-blocking wait_marker for phases of several cores in flight. The phase closes once its marker has
+        arrived and nothing more has arrived for the core during a quiet window of quiet_s after it (the spacing of
+        wait_marker's paced polls, times drain_polls); until then None. A timed-out phase returns a failed result.
+        drain=False when the caller has just drained the output for every core."""
         c = self.cores[l]
         t0 = self._t0s[l]
-        self._drain()
-        found = any(f == c.marker and x == 0 and y == 0 for f, x, y, _ in self._pending[l])
-        if not found:
-            if time.perf_counter() - t0 > self.timeout:
+        if drain:
+            self._drain()
+        now = time.perf_counter()
+        seen = self._seen[l]
+        if seen is None:
+            if any(f == c.marker and x == 0 and y == 0 for f, x, y, _ in self._pending[l]):
+                self._seen[l] = (now, 1e3 * (now - t0), len(self._pending[l]))
+            elif now - t0 > self.timeout:
                 return self._close_phase(l, False, None)
             return None
-        host_ms = 1e3 * (time.perf_counter() - t0)
-        n_before = len(self._pending[l])
-        self._drain()                                 # the one quiet poll after the marker
-        if len(self._pending[l]) > n_before:
-            return None                               # more arrived; close on the next poll
+        t_seen, host_ms, n_seen = seen
+        if len(self._pending[l]) > n_seen:            # more arrived after the marker: the window restarts
+            self._seen[l] = (now, host_ms, len(self._pending[l]))
+            return None
+        if now - t_seen < quiet_s * max(1, self.drain_polls):
+            return None
+        self._seen[l] = None
         return self._close_phase(l, True, host_ms)
+
+    def drain_all(self):
+        """One read of the output buffer for every core in flight (the pipelined driver calls it once per sweep)."""
+        self._drain()
 
     def read_states(self, l, timeout=60.0):
         c, core = self.cores[l], self.order[l]
