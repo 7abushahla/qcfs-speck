@@ -484,7 +484,7 @@ class Runner:
     BarrierError unless abort_on_barrier is False (diagnostics)."""
 
     def __init__(self, layers, backend, schedule="step", shadow=None, k=4, round_bias=False, abort_on_barrier=True,
-                 pipeline=False, poll_s=0.0):
+                 pipeline=False, poll_s=0.0, inflight_budget=None):
         if schedule not in ("native", "step", "completion"):
             raise ValueError(schedule)
         self.layers, self.schedule, self.k = layers, schedule, k
@@ -492,6 +492,10 @@ class Runner:
         # pipeline: the step schedule with the cores advancing independently (core l at step t + 1 while core l + 1 is
         # at step t), each phase still closed by its own marker; host routing and no shadow only
         self.pipeline, self._poll_s = pipeline, poll_s
+        # the input path is one serial stream (about 400k events/s on the kit): a phase issued behind many queued
+        # events waits for them. The budget caps the events in flight; the lowest core with a ready phase is always
+        # issued (the critical path), the others only while the queue is short. None: no cap.
+        self.inflight_budget = inflight_budget
         if pipeline and (schedule != "step" or shadow is not None or getattr(backend, "routes_on_chip", False)):
             raise ValueError("the pipelined runner is the step schedule under host routing without a shadow")
         self.readback = True                  # read every core's states each step when there is no shadow (diagnostic)
@@ -750,16 +754,25 @@ class Runner:
             order, h = c.frame_order(c.plan.check), c.holds
             orders.append(order)
             tails.append(c.plan.raised + c.settle() + [c.mark_event()] + ([order[0]] if h else []))
+        budget = self.inflight_budget
         while any(t[l] < T for l in range(nL)):
             progressed = False
+            first = True                              # the lowest core with a ready phase is issued regardless
             for l, c in enumerate(self.cores):
                 if stage[l] is None and t[l] < T and t[l] in routed[l]:
+                    if budget is not None and not first:
+                        inflight = sum(len(f["events"]) for f in self._inflight.values())
+                        if inflight + len(routed[l][t[l]]) > budget:
+                            continue
+                    first = False
                     data = routed[l].pop(t[l])
                     order = orders[l]
                     ev = list(data) + tails[l]
                     self._phase_begin(l, ev, RAISED)
                     stage[l] = ("data", len(data), order)
                     progressed = True
+                elif stage[l] is not None:
+                    first = False
             drain_all = getattr(self.backend, "drain_all", None)
             if drain_all is not None:
                 drain_all()                       # one read of the output for every core, then each is inspected
