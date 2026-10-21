@@ -58,6 +58,7 @@ from Models.speck import (  # noqa: E402
 )
 from deploy.calibrate import calibrate, range_ok, theta_from_budget, theta_from_range  # noqa: E402
 from deploy.encoding import planes_from_image  # noqa: E402
+from deploy.reference import integral, window_counts  # noqa: E402
 from deploy.layers import layers_from_model  # noqa: E402
 from qcfs_equiv_models import SPECK_ARCHS, build_qcfs_equiv_model  # noqa: E402
 
@@ -269,7 +270,10 @@ def represented_accuracy(model, loader, device, T: int, planes: bool = True, pre
     count clip(floor((I + T b) / Theta + 1/2), 0, T), the output layer is read as its drive I + T b, the decision is
     the unique argmax (an exact tie is wrong). tied_neurons counts the hidden neurons whose (I + T b) / Theta + 1/2 is
     integral, where a floating-point evaluation of the source ANN may round the other way. planes=False feeds the
-    integer pixels to an unfolded first layer (repeated-event delivery, the --first-int8 ablation)."""
+    integer pixels to an unfolded first layer (repeated-event delivery, the --first-int8 ablation). The counts are
+    taken in integer arithmetic (deploy.reference.window_counts): the float rule floor(I / Theta + 1/2) miscounted
+    tied neurons on CUDA, where the scalar division is a reciprocal multiplication, and the stage-2 records of
+    20 October carry represented accuracies off by up to 0.23 points from it."""
     layers = [L.to(device) for L in layers_from_model(model, planes=planes)]
     k = int(model.pixel_bits)
     hit = n = tied = total = 0
@@ -279,12 +283,12 @@ def represented_accuracy(model, loader, device, T: int, planes: bool = True, pre
         h = (torch.stack([planes_from_image(im, k) for im in img]) if planes else img).to(device).double() * T
         for L in layers[:-1]:
             I = _window_drive(L, h, T)
-            num = 2 * I.round().long() + L.theta                          # a tie: (2 (I + T b) + Theta) mod 2 Theta == 0
+            num = 2 * integral(I, f"{L.name} window drive") + L.theta  # a tie: (2 (I + T b) + Theta) mod 2 Theta == 0
             tied += int((num % (2 * L.theta) == 0).sum())
             total += num.numel()
-            c = torch.clamp(torch.floor(I / L.theta + 0.5), 0, T)
+            c = window_counts(I, L.theta, T).double()                     # integer rule: exact on every device
             h = torch.nn.functional.avg_pool2d(c, L.pool_after) * L.pool_after ** 2 if L.pool_after > 1 else c
-        z = _window_drive(layers[-1], h, T).round().long().flatten(1)
+        z = integral(_window_drive(layers[-1], h, T), f"{layers[-1].name} window drive").flatten(1)
         top = z.max(1, keepdim=True).values
         unique = (z == top).sum(1) == 1
         hit += int(((z.argmax(1) == y.to(device)) & unique).sum())

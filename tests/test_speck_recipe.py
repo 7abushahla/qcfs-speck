@@ -1,6 +1,7 @@
 """The two-stage Speck QAT recipe: scale-only batch norm in the float stage, folding it into the weights, choosing each
 layer's integer threshold from the weights (the ai8x output-shift rule transposed), and the QAT stage on top."""
 import sys
+import pytest
 from pathlib import Path
 
 import torch
@@ -789,3 +790,62 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print(f"PASS {name}")
+
+
+def _int8_vgg8(seed=3):
+    """A folded vgg8_speck with the tied int8 quantizer on, and a batch of 4-bit images."""
+    from Models.speck import fold_norms, choose_theta_ints
+    net = build_qcfs_equiv_model("vgg8_speck", "if", L=3, num_classes=10, k=4, norm="bn")
+    init_weights_fixed(net, seed=seed)
+    set_quantize(net, False)
+    g = torch.Generator().manual_seed(1)
+    x = torch.randint(0, 16, (6, 3, 32, 32), generator=g).float() / 15
+    y = torch.randint(0, 10, (6,), generator=g)
+    _warm_bn(net, x)
+    fold_norms(net)
+    calibrate_thresholds(net, x)
+    choose_theta_ints(net, q=1.0)
+    set_quantize(net, True)
+    net.eval()
+    return net, x, y
+
+
+def test_window_counts_are_exact_at_ties_where_the_reciprocal_rule_fails():
+    # floor(I / Theta + 1/2) evaluated as I * (1 / Theta) + 1/2, which is what a CUDA division by a scalar does,
+    # misses the tie I = Theta (2n - 1) / 2 at Theta = 98 (and 1,539 of the 9,480 tied neurons of VGG-9's conv3 at
+    # Theta = 392, 21 October); the integer rule does not
+    sys.path.insert(0, str(ROOT / "Speck"))
+    from deploy.reference import window_counts
+    theta, n = 98, torch.tensor([2, 4, 7, 8, 12, 13])
+    I = (theta * (2 * n - 1) // 2).double()
+    assert torch.floor(I * (1.0 / theta) + 0.5).long().tolist() != n.tolist()
+    assert window_counts(I, theta, T=40).tolist() == n.tolist()
+    assert window_counts(I, theta, T=5).tolist() == [2, 4, 5, 5, 5, 5]
+    assert window_counts(-I, theta, T=5).tolist() == [0] * 6
+
+
+def test_represented_accuracy_refuses_a_non_integral_drive(monkeypatch):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    sys.path.insert(0, str(ROOT / "Speck"))
+    import train_speck
+    net, x, y = _int8_vgg8()
+    real = train_speck._window_drive
+    monkeypatch.setattr(train_speck, "_window_drive", lambda L, h, T: real(L, h, T) + 1e-7)
+    with pytest.raises(RuntimeError, match="not integral"):
+        train_speck.represented_accuracy(net, [(x, y)], torch.device("cpu"), T=3)
+
+
+def test_reference_refuses_a_non_integral_convolution(monkeypatch):
+    sys.path.insert(0, str(ROOT / "Speck"))
+    from deploy.layers import layers_from_model, Layer
+    from deploy.reference import represented_logits, reference_logits
+    net, x, y = _int8_vgg8()
+    layers = layers_from_model(net)
+    img = torch.round(x[0] * 15).long()
+    represented_logits(layers, img, 3, 4), reference_logits(layers, img, 3, 4)       # exact arithmetic passes
+    real = Layer.conv
+    monkeypatch.setattr(Layer, "conv", lambda self, t: real(self, t) + 1e-7)
+    with pytest.raises(RuntimeError, match="not integral"):
+        represented_logits(layers, img, 3, 4)
+    with pytest.raises(RuntimeError, match="not integral"):
+        reference_logits(layers, img, 3, 4)

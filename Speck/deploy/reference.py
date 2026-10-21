@@ -23,6 +23,24 @@ def sum_pool(s: torch.Tensor, p: int) -> torch.Tensor:
     return F.avg_pool2d(s.double()[None], p)[0] * (p * p)
 
 
+def integral(I: torch.Tensor, what: str = "drive") -> torch.Tensor:
+    """I as a LongTensor, after checking that every entry is integral. The references compute integer drives in
+    float64, which is exact while the convolution sums integers directly; a convolution algorithm that does not
+    (an FFT) would leave fractional parts, so a non-integral drive raises instead of rounding."""
+    r = I.round()
+    if not torch.equal(I, r):
+        raise RuntimeError(f"{what} is not integral on {I.device}: {int((I != r).sum())} of {I.numel()} entries "
+                           "(the convolution was not exact)")
+    return r.long()
+
+
+def window_counts(I: torch.Tensor, theta: int, T: int) -> torch.Tensor:
+    """clip(floor((I + T b) / Theta + 1/2), 0, T) in integer arithmetic, (2 I + Theta) // (2 Theta), as a LongTensor.
+    The float form fails at exact ties on CUDA, where a division by a scalar is a multiplication by the rounded
+    reciprocal and lands below the integer (1,539 of the 9,480 tied neurons of one VGG-9 layer, 21 October)."""
+    return torch.clamp(torch.div(2 * integral(I, "window drive") + theta, 2 * theta, rounding_mode="floor"), 0, T)
+
+
 def _input(layers, img, k, planes):
     return planes_from_image(img, k).double() if planes else img.double()
 
@@ -41,7 +59,7 @@ def reference(layers, img, T, k=4, planes=True):
     for t in range(T):
         x = x0
         for l, L in enumerate(layers):
-            I = L.drive(x)
+            I = integral(L.drive(x), f"{L.name} drive").double()
             pos[l][t] = L.drive_pos(x)
             m = v[l] + I
             s = (m >= L.theta).double()
@@ -84,10 +102,10 @@ def represented_logits(layers, img, T, k=4, planes=True) -> torch.Tensor:
     x = _input(layers, img, k, planes) * T
     for L in layers[:-1]:
         I = L.conv(x) + T * L.bias.double()[:, None, None]
-        c = torch.clamp(torch.floor(I / L.theta + 0.5), 0, T)
+        c = window_counts(I, L.theta, T).double()
         x = sum_pool(c, L.pool_after) if L.pool_after > 1 else c
     last = layers[-1]
-    return (last.conv(x) + T * last.bias.double()[:, None, None]).round().long()
+    return integral(last.conv(x) + T * last.bias.double()[:, None, None], f"{last.name} window drive")
 
 
 def represented_counts(layers, img, T, k=4, planes=True):
