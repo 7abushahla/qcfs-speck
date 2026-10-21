@@ -44,6 +44,7 @@ def main():
     ap.add_argument("--drain-polls", type=int, default=1, help="empty polls after the marker before the phase closes")
     ap.add_argument("--arm-sleep-us", type=float, default=2000.0, help="pause after arming a marker (0: none)")
     ap.add_argument("--light-reset", action="store_true", help="per-image reset by events, no reconfiguration")
+    ap.add_argument("--pipeline", action="store_true", help="step schedule with the cores' phases overlapped (host routing)")
     ap.add_argument("--save-counts", action="store_true", help="also write every core's per-step counts (npz)")
     ap.add_argument("--out-dir", default="results/exec")
     ap.add_argument("--tag", default="")
@@ -54,7 +55,7 @@ def main():
     tag = pathlib.Path(a.export).stem.replace("_layers", "")
     out_dir = (ROOT / a.out_dir) if not pathlib.Path(a.out_dir).is_absolute() else pathlib.Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    name = f"chip_{tag}_{a.schedule}_T{a.T}_{a.start}-{end}" + (f"_{a.tag}" if a.tag else "")
+    name = f"chip_{tag}_{a.schedule}_T{a.T}_{a.start}-{end}" + ("_pipe" if a.pipeline else "") + (f"_{a.tag}" if a.tag else "")
     path = out_dir / f"{name}.json"
     if path.exists():
         print(f"exists, skipping: {path}")
@@ -63,7 +64,7 @@ def main():
     chip = ChipBackend(drain_polls=a.drain_polls, poll_s=a.poll_us / 1e6, light_reset=a.light_reset,
                        arm_sleep_s=a.arm_sleep_us / 1e6)
     t0 = time.time()
-    r = Runner(layers, chip, a.schedule, shadow=None, k=k)
+    r = Runner(layers, chip, a.schedule, shadow=None, k=k, pipeline=a.pipeline, poll_s=a.poll_us / 1e6)
     r.readback = False                                  # no per-step state reads; the readout reads the last core once
     dep = deployed_layers(layers, r.cores)
     setup_s = time.time() - t0
@@ -113,7 +114,7 @@ def main():
     doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name,
                meta=dict(arch=meta["arch"], checkpoint=meta["checkpoint"], test_indices=meta.get("test_indices", [])[a.start:end]),
                schedule=a.schedule, T=a.T, k=k, start=a.start, end=end, backend="speck2f, host routing",
-               options=dict(poll_us=a.poll_us, drain_polls=a.drain_polls, arm_sleep_us=a.arm_sleep_us, light_reset=a.light_reset),
+               options=dict(poll_us=a.poll_us, drain_polls=a.drain_polls, arm_sleep_us=a.arm_sleep_us, light_reset=a.light_reset, pipeline=a.pipeline),
                registers_ok=chip.registers_ok, holds_measured=chip.holds, setup_s=round(setup_s, 1),
                cores=[dict(layer=c.layer.name, cout=c.cout, out_hw=c.out_hw, theta=c.theta, holds=c.holds) for c in r.cores],
                summary=summary, rows=rows)

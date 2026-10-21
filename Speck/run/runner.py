@@ -474,11 +474,17 @@ class Runner:
     reference) with the same events and compares every neuron after every phase and step. A failed barrier raises
     BarrierError unless abort_on_barrier is False (diagnostics)."""
 
-    def __init__(self, layers, backend, schedule="step", shadow=None, k=4, round_bias=False, abort_on_barrier=True):
+    def __init__(self, layers, backend, schedule="step", shadow=None, k=4, round_bias=False, abort_on_barrier=True,
+                 pipeline=False, poll_s=0.0):
         if schedule not in ("native", "step", "completion"):
             raise ValueError(schedule)
         self.layers, self.schedule, self.k = layers, schedule, k
         self.abort_on_barrier = abort_on_barrier
+        # pipeline: the step schedule with the cores advancing independently (core l at step t + 1 while core l + 1 is
+        # at step t), each phase still closed by its own marker; host routing and no shadow only
+        self.pipeline, self._poll_s = pipeline, poll_s
+        if pipeline and (schedule != "step" or shadow is not None or getattr(backend, "routes_on_chip", False)):
+            raise ValueError("the pipelined runner is the step schedule under host routing without a shadow")
         self.readback = True                  # read every core's states each step when there is no shadow (diagnostic)
         self.cores = build_cores(layers, round_bias)
         self.backend, self.shadow = backend, shadow
@@ -590,6 +596,8 @@ class Runner:
         # state_mismatch: real neuron-steps whose state differs from the shadow's
         if self.schedule == "completion":
             self._run_completion(inputs, T, out, compare_states)
+        elif self.pipeline:
+            self._run_pipelined(inputs, T, out)
         else:
             for t in range(T):
                 routed = self._input_events(inputs, t)
@@ -684,6 +692,90 @@ class Runner:
         if c.last:
             return []
         return route_spikes(spikes, c.pool_after, c.cout + 1)
+
+    def _phase_begin(self, l, events, threshold):
+        """Arm and send one phase without waiting for its marker (the pipelined driver); _phase_end closes it."""
+        c = self.cores[l]
+        seq = ([self.held[l]] if self.held[l] is not None else []) + list(events[:-1]) if c.holds else list(events)
+        contrib = [c.marker_contrib(e) for e in seq]
+        if not contrib or contrib[-1] <= 0:
+            raise ValueError(f"core {l}: the last event processed in the phase does not reach the marker")
+        value = threshold - sum(contrib)
+        self.backend.arm_marker(l, value)
+        self.backend.send(l, events)
+        self._inflight[l] = dict(events=events, threshold=int(threshold), t0=time.perf_counter())
+
+    def _phase_end(self, l):
+        """The phase's result if its marker has arrived, else None; raises BarrierError on a failed barrier."""
+        c = self.cores[l]
+        poll = getattr(self.backend, "poll_marker", None)
+        r = poll(l) if poll is not None else self.backend.wait_marker(l)
+        if r is None:
+            return None
+        fl = self._inflight.pop(l)
+        self.held[l] = fl["events"][-1] if c.holds else None
+        if self.abort_on_barrier and not r["ok"]:
+            raise BarrierError(f"core {l} ({getattr(self.backend, 'name', type(self.backend).__name__)}): {r['markers']} marker spikes, threshold {fl['threshold']}")
+        rec = dict(threshold=fl["threshold"], events=len(fl["events"]), marker_ok=r["ok"], host_ms=r["host_ms"],
+                   chip_us=r["chip_us"], last_us=r.get("last_us"), wall_ms=1e3 * (time.perf_counter() - fl["t0"]),
+                   write_ms=r.get("write_ms"))
+        return r["spikes"], rec
+
+    def _run_pipelined(self, inputs, T, out):
+        """The step schedule with every core advancing as soon as its input is routed: core l's data phase of step t
+        is issued once core l - 1 has finished step t (both phases), and a core's next step follows its own frame
+        phase. The chip-side sequence per core (events, thresholds, markers) is the sequential driver's; only the
+        waits of different cores overlap."""
+        nL = len(self.cores)
+        self._inflight = {}
+        t = [0] * nL
+        stage = [None] * nL                       # None, or ("data" | "frame", input events, frame order)
+        routed = [dict() for _ in range(nL)]      # routed[l][step]: core l's data events of that step
+        for step in range(T):
+            routed[0][step] = self._input_events(inputs, step)
+        sp1 = [None] * nL
+        while any(t[l] < T for l in range(nL)):
+            progressed = False
+            for l, c in enumerate(self.cores):
+                if stage[l] is None and t[l] < T and t[l] in routed[l]:
+                    data = list(routed[l].pop(t[l]))
+                    order, h = c.frame_order(c.plan.check), c.holds
+                    ev = data + c.plan.raised + c.settle() + [c.mark_event()] + ([order[0]] if h else [])
+                    self._phase_begin(l, ev, RAISED)
+                    stage[l] = ("data", len(data), order)
+                    progressed = True
+            for l, c in enumerate(self.cores):
+                if stage[l] is None:
+                    continue
+                res = self._phase_end(l)
+                if res is None:
+                    continue
+                progressed = True
+                sp, rec = res
+                kind, n_in, order = stage[l]
+                h = c.holds
+                if kind == "data":
+                    rec.update(input_events=n_in, bias_events=len(c.plan.raised), settle_events=len(c.lattice),
+                               check_events=int(h), mark_events=1)
+                    self._record_phase(out, l, t[l], "data", rec)
+                    sp1[l] = sp
+                    self._set_threshold(l, c.theta)
+                    ev2 = order[1:] + [c.mark_event()] if h else order
+                    self._phase_begin(l, ev2, c.theta)
+                    stage[l] = ("frame", 0, order)
+                else:
+                    rec.update(input_events=0, bias_events=0, settle_events=0, check_events=len(order) - int(h),
+                               mark_events=int(h), register_writes=2)
+                    self._record_phase(out, l, t[l], "frame", rec)
+                    self._set_threshold(l, RAISED)
+                    spikes = sp1[l] + sp
+                    self._finish_step(l, t[l], spikes, out, False)
+                    if not c.last:
+                        routed[l + 1][t[l]] = route_spikes(spikes, c.pool_after, c.cout + 1)
+                    t[l] += 1
+                    stage[l] = None
+            if not progressed and self._poll_s:
+                time.sleep(self._poll_s)
 
     def _run_completion(self, inputs, T, out, compare_states):
         """Completion: core l is raised while core l-1 runs; its data phase carries every routed spike of the window and

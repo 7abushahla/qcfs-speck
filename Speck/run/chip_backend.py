@@ -170,6 +170,7 @@ class ChipBackend:
                         a.append(chip_neuron_address(x, y, fp, self.nout_phys(l), c.out_hw)); idx.append((self.f_log[l][fp], y, x))
             self.addr.append((a, idx))
         self._pending = [[] for _ in cores]
+        self._t0s = [None] * len(cores)
         time.sleep(0.5)
         self.registers_ok = self._check_registers()
         self.holds = self._measure_holds()
@@ -198,10 +199,13 @@ class ChipBackend:
         """Write 1000 to every core's threshold_high pair, read it back, restore 32767."""
         res = {}
         for l, core in enumerate(self.order):
-            self.inbuf.write(reg_events(core, 1000)); time.sleep(0.02)
-            got = (self._read_register(REG_LO + REG_STRIDE * core), self._read_register(REG_HI + REG_STRIDE * core))
-            self.inbuf.write(reg_events(core, RAISED)); time.sleep(0.02)
-            res[core] = got == (1000 & 0xFF, 1000 >> 8)
+            for attempt in range(3):                    # a read right after the kit opens occasionally returns stale
+                self.inbuf.write(reg_events(core, 1000)); time.sleep(0.02 + 0.05 * attempt)
+                got = (self._read_register(REG_LO + REG_STRIDE * core), self._read_register(REG_HI + REG_STRIDE * core))
+                self.inbuf.write(reg_events(core, RAISED)); time.sleep(0.02)
+                res[core] = got == (1000 & 0xFF, 1000 >> 8)
+                if res[core]:
+                    break
         if not all(res.values()):
             raise RuntimeError(f"threshold register pair not where expected on cores {[k for k, v in res.items() if not v]}")
         return res
@@ -293,6 +297,7 @@ class ChipBackend:
     def send(self, l, events):
         core = self.order[l]
         self._t0 = time.perf_counter()
+        self._t0s[l] = self._t0                       # per core, for phases of several cores in flight
         self._n_sent = len(events)
         if events and self.stamp_us:
             self.sw.reset()                           # the sequencer holds each event until the stopwatch reaches its stamp
@@ -358,6 +363,39 @@ class ChipBackend:
         return dict(ok=found and len(mk) == 1, markers=len(mk), host_ms=host_ms, chip_us=mk[0] if mk else None,
                     spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag, last_us=last_us,
                     write_ms=getattr(self, "write_ms", None), n_sent=getattr(self, "_n_sent", None))
+
+    def _close_phase(self, l, found, host_ms):
+        sp = self._pending[l]; self._pending[l] = []
+        c = self.cores[l]
+        self.last_raw = list(sp)
+        mk = [t for f, x, y, t in sp if f == c.marker and x == 0 and y == 0]
+        others_ts = [t for f, x, y, t in sp if not (f == c.marker and x == 0 and y == 0)]
+        lag = (max(others_ts) - mk[0]) if (mk and others_ts) else None
+        last_us = max((t for _, _, _, t in sp), default=None)
+        self.lags.append((l, lag))
+        others = [k for k, p in enumerate(self._pending) if p]
+        return dict(ok=found and len(mk) == 1, markers=len(mk), host_ms=host_ms, chip_us=mk[0] if mk else None,
+                    spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag, last_us=last_us,
+                    write_ms=getattr(self, "write_ms", None), n_sent=getattr(self, "_n_sent", None))
+
+    def poll_marker(self, l):
+        """Non-blocking wait_marker for phases of several cores in flight: one drain; the phase's result once its
+        marker has arrived and one further drain found nothing more for the core, else None; a timed-out phase
+        returns a failed result."""
+        c = self.cores[l]
+        t0 = self._t0s[l]
+        self._drain()
+        found = any(f == c.marker and x == 0 and y == 0 for f, x, y, _ in self._pending[l])
+        if not found:
+            if time.perf_counter() - t0 > self.timeout:
+                return self._close_phase(l, False, None)
+            return None
+        host_ms = 1e3 * (time.perf_counter() - t0)
+        n_before = len(self._pending[l])
+        self._drain()                                 # the one quiet poll after the marker
+        if len(self._pending[l]) > n_before:
+            return None                               # more arrived; close on the next poll
+        return self._close_phase(l, True, host_ms)
 
     def read_states(self, l, timeout=60.0):
         c, core = self.cores[l], self.order[l]
