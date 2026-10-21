@@ -64,9 +64,14 @@ class ChipBackend:
     name = "speck2f"
 
     def __init__(self, device=DEVICE, low=FLOOR, timeout=3.0, drain_polls=3, post_barrier_s=0.0, monitor_off=(),
-                 routing="host", stamp_us=None, stamp_step=1):
+                 routing="host", stamp_us=None, stamp_step=1, poll_s=0.0005, light_reset=False, arm_sleep_s=0.002):
         if routing not in ("host", "chip"):
             raise ValueError(routing)
+        self.poll_s = poll_s                          # pause between output-buffer polls while waiting for a marker
+        self.light_reset = light_reset                # reset(): re-initialize states and thresholds by events, without
+        self.arm_sleep_s = arm_sleep_s                #   re-applying the configuration (the run mode; measured equal)
+        self._configured = False
+        self._spike_cache = {}                        # (core, physical channel, x, y) -> samna Spike, built once
         self.routing = routing                        # host: the host forwards spikes; chip: the chip routes them
         self.stamp_us = stamp_us                      # diagnostic: stamp a phase's events stamp_us + stamp_step * i after a
         self.stamp_step = stamp_step                  # stopwatch reset (the sequencer releases them that far apart)
@@ -240,16 +245,33 @@ class ChipBackend:
 
     # ------------------------------------------------------------------ the backend interface
     def reset(self):
-        self.model.apply_configuration(self.cfg)
-        time.sleep(0.4)
-        init = []
-        for c, core, (a, _) in zip(self.cores, self.order, self.addr):
-            for addr in a:
-                e = samna.speck2f.event.WriteNeuronValue(); e.layer, e.address, e.neuron_state = core, addr, int(c.v0)
-                init.append(e)
+        if self.light_reset and self._configured:
+            # the thresholds back to the raised value on every core (the configuration's value), then the states
+            for l in range(len(self.cores)):
+                self.inbuf.write(reg_events(self.order[l], RAISED))
+            time.sleep(0.02)
+        else:
+            self.model.apply_configuration(self.cfg)
+            time.sleep(0.4)
+            self._configured = True
+        init = getattr(self, "_init_events", None)
+        if init is None:                                 # every neuron to v0; the same list for every image
+            init = []
+            for c, core, (a, _) in zip(self.cores, self.order, self.addr):
+                for addr in a:
+                    e = samna.speck2f.event.WriteNeuronValue(); e.layer, e.address, e.neuron_state = core, addr, int(c.v0)
+                    init.append(e)
+            self._init_events = init
         for i in range(0, len(init), 4096):
             self.inbuf.write(init[i:i + 4096])
-        time.sleep(0.05 + 2e-5 * len(init))
+        if self.light_reset and self._configured:
+            # a fence: a state read of every core's last neuron returns only after the writes queued before it
+            for l, c in enumerate(self.cores):
+                got = self.read_states_at(l, [(c.marker, 0, 0)])
+                if got != [int(c.v0)]:
+                    raise RuntimeError(f"light reset: core {l} marker state {got} after init, expected {c.v0}")
+        else:
+            time.sleep(0.05 + 2e-5 * len(init))
         self.outbuf.get_events()                       # spikes of the reconfiguration itself are not the run's
         self.thr = [RAISED] * len(self.cores)
         self._pending = [[] for _ in self.cores]
@@ -265,17 +287,28 @@ class ChipBackend:
         e.layer, e.address = self.order[l], self._addr(l, c.marker, 0, 0)
         e.neuron_state = int(min(max(int(value), FLOOR), RAISED))
         self.inbuf.write([e])
-        time.sleep(0.002)
+        if self.arm_sleep_s:
+            time.sleep(self.arm_sleep_s)
 
     def send(self, l, events):
         core = self.order[l]
         self._t0 = time.perf_counter()
+        self._n_sent = len(events)
         if events and self.stamp_us:
             self.sw.reset()                           # the sequencer holds each event until the stopwatch reaches its stamp
             self.inbuf.write([spike(core, self.in_phys(l, int(ch)), int(x), int(y), self.stamp_us + self.stamp_step * i)
                               for i, (ch, x, y) in enumerate(events)])
         elif events:
-            self.inbuf.write([spike(core, self.in_phys(l, int(ch)), int(x), int(y)) for ch, x, y in events])
+            cache = self._spike_cache
+            out = []
+            for ch, x, y in events:
+                key = (core, int(ch), int(x), int(y))
+                e = cache.get(key)
+                if e is None:
+                    e = cache[key] = spike(core, self.in_phys(l, key[1]), key[2], key[3])
+                out.append(e)
+            self.inbuf.write(out)
+        self.write_ms = 1e3 * (time.perf_counter() - self._t0)   # the host's write of the phase's events
 
     def _collect(self, ev):
         for e in ev:
@@ -305,7 +338,8 @@ class ChipBackend:
                 quiet = quiet + 1 if not got_any else 0
                 if quiet >= self.drain_polls:
                     break
-            time.sleep(0.0005)
+            if self.poll_s:
+                time.sleep(self.poll_s)
         if self.post_barrier_s and found:
             n_before = len(self._pending[l])
             time.sleep(self.post_barrier_s)
@@ -322,7 +356,8 @@ class ChipBackend:
         self.lags.append((l, lag))
         others = [k for k, p in enumerate(self._pending) if p]
         return dict(ok=found and len(mk) == 1, markers=len(mk), host_ms=host_ms, chip_us=mk[0] if mk else None,
-                    spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag, last_us=last_us)
+                    spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag, last_us=last_us,
+                    write_ms=getattr(self, "write_ms", None), n_sent=getattr(self, "_n_sent", None))
 
     def read_states(self, l, timeout=60.0):
         c, core = self.cores[l], self.order[l]

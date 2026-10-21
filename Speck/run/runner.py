@@ -550,7 +550,8 @@ class Runner:
         if self.shadow is not None:
             self._sh_spikes[l] += res[1]["spikes"]
         rec = dict(threshold=int(threshold), events=len(events), marker_ok=r["ok"], host_ms=r["host_ms"],
-                   chip_us=r["chip_us"], last_us=r.get("last_us"), wall_ms=1e3 * (time.perf_counter() - t0))
+                   chip_us=r["chip_us"], last_us=r.get("last_us"), wall_ms=1e3 * (time.perf_counter() - t0),
+                   write_ms=r.get("write_ms"))
         if self.shadow is not None:
             a = counts_of(r["spikes"], c.nout, c.out_hw)[:c.cout + 1]
             s = counts_of(res[1]["spikes"], c.nout, c.out_hw)[:c.cout + 1]
@@ -571,7 +572,10 @@ class Runner:
         nL = len(self.cores)
         for b in self._all():
             b.reset()
-        self.held = [None] * nL
+        # a core that holds keeps its last event (the previous image's closing mark) across a reset by events; only a
+        # reconfiguration clears it, so under the backend's light reset the held events carry over to this image
+        if not (getattr(self.backend, "light_reset", False) and getattr(self, "held", None) is not None):
+            self.held = [None] * nL
         self.prearmed = [False] * nL
         self.thr = [RAISED] * nL
         self._sh_spikes = [[] for _ in range(nL)]
