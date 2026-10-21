@@ -61,3 +61,26 @@ def test_pipelined_phase_order_respects_the_routing_dependency():
                 assert seen[(l, t - 1, "frame")] < seen[(l, t, "data")]
             if l:
                 assert seen[(l - 1, t, "frame")] < seen[(l, t, "data")]
+
+
+def test_batched_completion_equals_sequential_completion():
+    # completion with one check phase of T frames per core (threshold changes only at the window's two ends) gives the
+    # same window counts, readout and represented-ANN agreement as the T-phase form
+    from run.compare import completion_check
+    from run.runner import deployed_layers
+    layers, img = _net_and_image(3)
+    for T in (1, 4):
+        seq = Runner(layers, ReferenceBackend(), "completion", k=4)
+        seq.readback = False
+        a = seq.run(img, T, compare_states=False)
+        fast = Runner(layers, ReferenceBackend(), "completion", k=4, pipeline=True)
+        fast.readback = False
+        b = fast.run(img, T, compare_states=False)
+        assert b["markers_ok"]
+        for l in range(len(layers)):
+            wa = sum(np.asarray(c) for c in a["counts"][l]); wb = sum(np.asarray(c) for c in b["counts"][l])
+            assert np.array_equal(wa, wb), l
+        assert np.array_equal(np.asarray(a["readout"]["logits"]), np.asarray(b["readout"]["logits"]))
+        assert len(b["log"]) == 2 * len(layers), len(b["log"])
+        chk = completion_check(deployed_layers(layers, fast.cores), img, b["counts"], T, 4, b["readout"]["logits"])
+        assert chk["mismatch"] == 0

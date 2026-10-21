@@ -496,8 +496,8 @@ class Runner:
         # events waits for them. The budget caps the events in flight; the lowest core with a ready phase is always
         # issued (the critical path), the others only while the queue is short. None: no cap.
         self.inflight_budget = inflight_budget
-        if pipeline and (schedule != "step" or shadow is not None or getattr(backend, "routes_on_chip", False)):
-            raise ValueError("the pipelined runner is the step schedule under host routing without a shadow")
+        if pipeline and (schedule == "native" or shadow is not None or getattr(backend, "routes_on_chip", False)):
+            raise ValueError("the fast drivers (pipeline=True) are the step and completion schedules under host routing without a shadow")
         self.readback = True                  # read every core's states each step when there is no shadow (diagnostic)
         self.cores = build_cores(layers, round_bias)
         self.backend, self.shadow = backend, shadow
@@ -607,7 +607,9 @@ class Runner:
         # spike_mismatch: real neuron-steps whose spike count differs from the shadow's;
         # phase_mismatch: neuron-phases (real features and the marker) whose spike count differs from the shadow's;
         # state_mismatch: real neuron-steps whose state differs from the shadow's
-        if self.schedule == "completion":
+        if self.schedule == "completion" and self.pipeline:
+            self._run_completion_batched(inputs, T, out)
+        elif self.schedule == "completion":
             self._run_completion(inputs, T, out, compare_states)
         elif self.pipeline:
             self._run_pipelined(inputs, T, out)
@@ -808,6 +810,42 @@ class Runner:
                     stage[l] = None
             if not progressed and self._poll_s:
                 time.sleep(self._poll_s)
+
+    def _run_completion_batched(self, inputs, T, out):
+        """Completion with two barriers per core instead of T + 1: the data phase as in _run_completion, then the T
+        check frames as one phase at theta closed by one marker. The threshold changes only at the window's two ends
+        (raised for the window, theta for the checks), and no data crosses to the next core until the window is
+        complete, so the certificate the barriers give is the same; the per-core event sequence is the T-phase form's
+        concatenated. counts[l][0] holds the whole window (the other steps are zero)."""
+        routed = [e for t in range(T) for e in self._input_events(inputs, t)]
+        for l, c in enumerate(self.cores):
+            bias = (c.plan.raised + c.plan.check) * T
+            order = c.frame_order(c.settle())
+            h = c.holds
+            ev = list(routed) + bias + c.settle() + [c.mark_event()] + ([order[0]] if h else [])
+            sp, rec = self._phase(l, ev, RAISED)
+            rec.update(input_events=len(routed), bias_events=len(bias), settle_events=len(c.lattice),
+                       check_events=int(h), mark_events=1)
+            self._record_phase(out, l, 0, "data", rec)
+            overflow = sp
+            self._set_threshold(l, c.theta)
+            if h:
+                ev2 = []
+                for t in range(T):
+                    ev2 += order[1:] + [order[0] if t < T - 1 else c.mark_event()]
+            else:
+                ev2 = order * T
+            sp2, rec2 = self._phase(l, ev2, c.theta)
+            rec2.update(input_events=0, bias_events=0, settle_events=0, check_events=len(ev2) - int(h), mark_events=int(h),
+                        register_writes=2, frames=T)
+            self._record_phase(out, l, 0, "checks", rec2)
+            self._set_threshold(l, RAISED)
+            spikes = overflow + sp2
+            self._finish_step(l, 0, spikes, out, False)
+            z = np.zeros_like(np.asarray(out["counts"][l][0]))
+            for t in range(1, T):
+                out["counts"][l][t] = z
+            routed = route_spikes(spikes, c.pool_after, c.cout + 1) if not c.last else []
 
     def _run_completion(self, inputs, T, out, compare_states):
         """Completion: core l is raised while core l-1 runs; its data phase carries every routed spike of the window and
