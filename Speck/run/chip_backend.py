@@ -411,6 +411,25 @@ class ChipBackend:
         self._seen[l] = None
         return self._close_phase(l, True, host_ms)
 
+    def wait_quiet(self, quiet_s=0.05, timeout_s=30.0):
+        """Drain until no event has arrived for quiet_s (or timeout_s has passed); returns every core's spikes seen since
+        the last reset or close, as (f, x, y), and clears them."""
+        t0 = time.perf_counter()
+        last = t0
+        n = sum(len(p) for p in self._pending)
+        while True:
+            self._drain()
+            m = sum(len(p) for p in self._pending)
+            now = time.perf_counter()
+            if m > n:
+                n, last = m, now
+            elif now - last >= quiet_s or now - t0 > timeout_s:
+                break
+            time.sleep(0.001)
+        out = [[(f, x, y) for f, x, y, _ in p] for p in self._pending]
+        self._pending = [[] for _ in self.cores]
+        return out
+
     def drain_all(self):
         """One read of the output buffer for every core in flight (the pipelined driver calls it once per sweep)."""
         self._drain()

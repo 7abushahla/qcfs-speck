@@ -26,7 +26,7 @@ import numpy as np
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from run.chip_backend import ChipBackend  # noqa: E402
-from run.compare import completion_check, step_check  # noqa: E402
+from run.compare import completion_check, native_check, step_check  # noqa: E402
 from run.export_layers import load_layers  # noqa: E402
 from run.runner import BarrierError, Runner, deployed_layers, image_planes  # noqa: E402
 
@@ -46,6 +46,8 @@ def main():
     ap.add_argument("--light-reset", action="store_true", help="per-image reset by events, no reconfiguration")
     ap.add_argument("--pipeline", action="store_true", help="step schedule with the cores' phases overlapped (host routing)")
     ap.add_argument("--inflight-budget", type=int, default=None, help="pipeline: cap on the input events in flight (the critical core is always issued)")
+    ap.add_argument("--free", action="store_true", help="native only: barrier-free, the chip routing spikes, events in and outputs out")
+    ap.add_argument("--quiet-ms", type=float, default=50.0, help="free: output silence that ends an image")
     ap.add_argument("--save-counts", action="store_true", help="also write every core's per-step counts (npz)")
     ap.add_argument("--save-log", action="store_true", help="also write every phase's record (timing, stamps) per image")
     ap.add_argument("--out-dir", default="results/exec")
@@ -57,16 +59,17 @@ def main():
     tag = pathlib.Path(a.export).stem.replace("_layers", "")
     out_dir = (ROOT / a.out_dir) if not pathlib.Path(a.out_dir).is_absolute() else pathlib.Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    name = f"chip_{tag}_{a.schedule}_T{a.T}_{a.start}-{end}" + ("_pipe" if a.pipeline else "") + (f"_{a.tag}" if a.tag else "")
+    name = f"chip_{tag}_{a.schedule}_T{a.T}_{a.start}-{end}" + ("_pipe" if a.pipeline and not (a.free and a.schedule == "native") else "") + ("_free" if a.free and a.schedule == "native" else "") + (f"_{a.tag}" if a.tag else "")
     path = out_dir / f"{name}.json"
     if path.exists():
         print(f"exists, skipping: {path}")
         return
 
+    free = a.free and a.schedule == "native"
     chip = ChipBackend(drain_polls=a.drain_polls, poll_s=a.poll_us / 1e6, light_reset=a.light_reset,
-                       arm_sleep_s=a.arm_sleep_us / 1e6)
+                       arm_sleep_s=a.arm_sleep_us / 1e6, routing="chip" if free else "host")
     t0 = time.time()
-    r = Runner(layers, chip, a.schedule, shadow=None, k=k, pipeline=a.pipeline, poll_s=a.poll_us / 1e6, inflight_budget=a.inflight_budget)
+    r = Runner(layers, chip, a.schedule, shadow=None, k=k, pipeline=a.pipeline and not free, poll_s=a.poll_us / 1e6, inflight_budget=a.inflight_budget)
     r.readback = False                                  # no per-step state reads; the readout reads the last core once
     dep = deployed_layers(layers, r.cores)
     setup_s = time.time() - t0
@@ -74,7 +77,7 @@ def main():
     for i in range(a.start, end):
         t1 = time.time()
         try:
-            out = r.run(imgs[i], a.T, compare_states=False)
+            out = r.run_native_free(imgs[i], a.T, quiet_s=a.quiet_ms / 1e3) if free else r.run(imgs[i], a.T, compare_states=False)
             t_run = time.time() - t1
         except BarrierError as e:
             rows.append(dict(image=i, label=int(labels[i]), barrier_error=str(e), seconds=round(time.time() - t1, 2)))
@@ -85,6 +88,8 @@ def main():
         t2 = time.time()
         if a.schedule == "completion":
             chk = completion_check(dep, imgs[i], out["counts"], a.T, k, logits)
+        elif free:
+            chk = native_check(r.cores, image_planes(imgs[i], k), out["counts"], a.T, logits)
         else:
             chk = step_check(r.cores, image_planes(imgs[i], k), out["counts"], a.T, logits)
         t_cmp = time.time() - t2
@@ -122,8 +127,8 @@ def main():
                    seconds_per_image=round(float(np.mean([x["seconds"] for x in ok])), 2) if ok else None)
     doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name,
                meta=dict(arch=meta["arch"], checkpoint=meta["checkpoint"], test_indices=meta.get("test_indices", [])[a.start:end]),
-               schedule=a.schedule, T=a.T, k=k, start=a.start, end=end, backend="speck2f, host routing",
-               options=dict(poll_us=a.poll_us, drain_polls=a.drain_polls, arm_sleep_us=a.arm_sleep_us, light_reset=a.light_reset, pipeline=a.pipeline, inflight_budget=a.inflight_budget),
+               schedule=a.schedule, T=a.T, k=k, start=a.start, end=end, backend="speck2f, " + ("chip routing, barrier-free" if free else "host routing"),
+               options=dict(poll_us=a.poll_us, drain_polls=a.drain_polls, arm_sleep_us=a.arm_sleep_us, light_reset=a.light_reset, pipeline=a.pipeline, inflight_budget=a.inflight_budget, free=free, quiet_ms=a.quiet_ms),
                registers_ok=chip.registers_ok, holds_measured=chip.holds, setup_s=round(setup_s, 1),
                cores=[dict(layer=c.layer.name, cout=c.cout, out_hw=c.out_hw, theta=c.theta, holds=c.holds) for c in r.cores],
                summary=summary, rows=rows)

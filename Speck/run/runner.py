@@ -847,6 +847,49 @@ class Runner:
                 out["counts"][l][t] = z
             routed = route_spikes(spikes, c.pool_after, c.cout + 1) if not c.last else []
 
+    def run_native_free(self, inputs, T, quiet_s=0.05, timeout_s=30.0):
+        """Event-triggered execution as deployment runs it: every core at theta, the chip routing spikes from core to
+        core, no markers and no barriers. Per step the host writes core 0's input events and every core's bias frames
+        (the delivered bias of the step, as the marker-closed native driver sends them) in one burst, T steps back to
+        back, then waits until the output has been quiet for quiet_s. Returns the same dict as run(): counts[l][0]
+        holds each core's spikes of the whole run, the readout is the last core's counts and final states."""
+        if not self.backend.routes_on_chip:
+            raise ValueError("the barrier-free run needs the chip's routing")
+        if torch.is_tensor(inputs):
+            inputs = [bitplane_events(inputs, self.k)] * T
+        nL = len(self.cores)
+        self.backend.reset()
+        self.held, self.prearmed, self.thr = [None] * nL, [False] * nL, [RAISED] * nL
+        for l, c in enumerate(self.cores):
+            self._set_threshold(l, c.theta)
+        t0 = time.perf_counter()
+        n_sent = 0
+        for t in range(T):
+            self.backend.send(0, list(self._input_events(inputs, t)) + self.cores[0].plan.raised + self.cores[0].frame_order(self.cores[0].plan.check))
+            n_sent += len(inputs[t])
+            for l in range(1, nL):
+                c = self.cores[l]
+                self.backend.send(l, c.plan.raised + c.frame_order(c.plan.check))
+        t_sent = time.perf_counter()
+        spikes = self.backend.wait_quiet(quiet_s, timeout_s)          # per core: (f, x, y) of every spike seen
+        t_done = time.perf_counter()
+        out = dict(counts=[[None] * T for _ in range(nL)], states=[[None] * T for _ in range(nL)],
+                   saturation=[[None] * T for _ in range(nL)], log=[], spike_mismatch=0, state_mismatch=0,
+                   phase_mismatch=0, markers_ok=True, dead_spikes=0)
+        for l, c in enumerate(self.cores):
+            cnt = counts_of(spikes[l], c.nout, c.out_hw)
+            out["dead_spikes"] += int(cnt[c.cout + 1:].sum()) if c.nout > c.cout + 1 else 0
+            out["counts"][l][0] = cnt[:c.cout]
+            z = np.zeros_like(out["counts"][l][0])
+            for t in range(1, T):
+                out["counts"][l][t] = z
+        out["log"].append(dict(core=None, step=None, phase="native_free", events=n_sent, host_ms=1e3 * (t_sent - t0),
+                               wall_ms=1e3 * (t_done - t0), quiet_s=quiet_s, t_issue=t0, t_done=t_done))
+        for l in range(nL):
+            self._set_threshold(l, RAISED)
+        out["readout"] = self._readout(out, T)
+        return out
+
     def _run_completion(self, inputs, T, out, compare_states):
         """Completion: core l is raised while core l-1 runs; its data phase carries every routed spike of the window and
         the whole window's bias (T times every bias frame, check-channel frames at the raised threshold, where they add

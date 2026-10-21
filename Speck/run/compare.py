@@ -55,3 +55,21 @@ def completion_check(dep_layers, img, counts, T, k, readout_logits):
 def step_reference_prediction(dep_layers, img, T, k):
     """The per-step SNN's decision from deploy/reference.py (trained-bias form on the delivered layers)."""
     return int(predict_logits(reference_logits(dep_layers, img, T, k)))
+
+
+def native_check(cores, x0, counts, T, readout_logits, low=None):
+    """A barrier-free run's whole-run counts per core (counts[l][0]) against the per-step SNN's window totals: the
+    neurons whose total differs, per layer and in all, the run's decision and the per-step reference's."""
+    kw = {} if low is None else dict(low=low)
+    ref_s, ref_v = step_reference(cores, x0, T, False, **kw)
+    per_layer, neurons = [], 0
+    for l, c in enumerate(cores):
+        got = np.asarray(counts[l][0])[:c.cout]
+        tot = sum(ref_s[l])[:c.cout]
+        per_layer.append(int((got != tot).sum()))
+        neurons += got.size
+    last = cores[-1]
+    ref_logits = last.theta * sum(ref_s[-1]) + (ref_v[-1][-1] - last.v0)
+    return dict(mismatch=int(sum(per_layer)), per_layer=per_layer, neurons=int(neurons),
+                prediction=int(predict_logits(torch.as_tensor(np.asarray(readout_logits)))),
+                reference_prediction=int(predict_logits(torch.as_tensor(ref_logits))))
