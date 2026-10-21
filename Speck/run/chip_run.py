@@ -1,7 +1,8 @@
 """The run mode: a trained network on the Speck2f kit under a schedule, with every barrier and marker of the
 validation driver (Speck/run/chip_validate.py) and none of its probing. No inline shadow (the chip's counts are
 checked against the reference after each image, Speck/run/compare.py), no state readback per step, one drain poll,
-tight polling, a state reset by events rather than a reconfiguration per image, and the phases' constant events
+tight polling, a per-image reset by the configuration download (its neurons_initial_value) plus writes to the
+addresses the download leaves unset (--reset config; found once by a sentinel), and the phases' constant events
 built once. The chip-side event sequence per phase is identical to the validation driver's.
 
 Per image it records the decision, the reference's decision, the neuron(-step)s whose count differs from the
@@ -10,7 +11,7 @@ once, the median host round trip per barrier, the chip's lag after the marker, a
 file is a shard over [start, start + n) of the export's images and is skipped if it exists, so a run can resume.
 Run from the repository root with the kit connected:
   Speck-thesis/.venv/bin/python Speck/run/chip_run.py <export.pt> --T 8 --schedule step --n 100 [--start 0]
-      [--poll-us 100] [--drain-polls 1] [--light-reset] [--save-counts] [--out-dir results/exec] [--tag x]
+      [--poll-us 100] [--drain-polls 1] [--reset config] [--save-counts] [--out-dir results/exec] [--tag x]
 """
 from __future__ import annotations
 
@@ -44,6 +45,9 @@ def main():
     ap.add_argument("--drain-polls", type=int, default=1, help="empty polls after the marker before the phase closes")
     ap.add_argument("--arm-sleep-us", type=float, default=0.0, help="pause after arming a marker (0: none; the arm and the events are one FIFO)")
     ap.add_argument("--light-reset", action="store_true", help="per-image reset by events, no reconfiguration")
+    ap.add_argument("--reset", default=None, choices=["full", "light", "config"],
+                    help="per-image reset: full (reconfiguration and every state written), light (states and thresholds "
+                         "by events), config (reconfiguration, then only the addresses its download leaves unset)")
     ap.add_argument("--pipeline", action="store_true", help="step schedule with the cores' phases overlapped (host routing)")
     ap.add_argument("--inflight-budget", type=int, default=None, help="pipeline: cap on the input events in flight (the critical core is always issued)")
     ap.add_argument("--free", action="store_true", help="native only: barrier-free, the chip routing spikes, events in and outputs out")
@@ -66,7 +70,9 @@ def main():
         return
 
     free = a.free and a.schedule == "native"
-    chip = ChipBackend(drain_polls=a.drain_polls, poll_s=a.poll_us / 1e6, light_reset=a.light_reset,
+    reset = a.reset or ("light" if a.light_reset else "full")
+    light = {"full": False, "light": True, "config": "config"}[reset]
+    chip = ChipBackend(drain_polls=a.drain_polls, poll_s=a.poll_us / 1e6, light_reset=light,
                        arm_sleep_s=a.arm_sleep_us / 1e6, routing="chip" if free else "host")
     t0 = time.time()
     r = Runner(layers, chip, a.schedule, shadow=None, k=k, pipeline=a.pipeline and not free, poll_s=a.poll_us / 1e6, inflight_budget=a.inflight_budget)
@@ -128,8 +134,9 @@ def main():
     doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name,
                meta=dict(arch=meta["arch"], checkpoint=meta["checkpoint"], test_indices=meta.get("test_indices", [])[a.start:end]),
                schedule=a.schedule, T=a.T, k=k, start=a.start, end=end, backend="speck2f, " + ("chip routing, barrier-free" if free else "host routing"),
-               options=dict(poll_us=a.poll_us, drain_polls=a.drain_polls, arm_sleep_us=a.arm_sleep_us, light_reset=a.light_reset, pipeline=a.pipeline, inflight_budget=a.inflight_budget, free=free, quiet_ms=a.quiet_ms),
+               options=dict(poll_us=a.poll_us, drain_polls=a.drain_polls, arm_sleep_us=a.arm_sleep_us, reset=reset, pipeline=a.pipeline, inflight_budget=a.inflight_budget, free=free, quiet_ms=a.quiet_ms),
                registers_ok=chip.registers_ok, holds_measured=chip.holds, setup_s=round(setup_s, 1),
+               reset_missing=[len(m) for m in chip._missing] if chip._missing is not None else None,
                cores=[dict(layer=c.layer.name, cout=c.cout, out_hw=c.out_hw, theta=c.theta, holds=c.holds) for c in r.cores],
                summary=summary, rows=rows)
     path.write_text(json.dumps(doc, indent=1))

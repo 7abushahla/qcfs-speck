@@ -68,8 +68,10 @@ class ChipBackend:
         if routing not in ("host", "chip"):
             raise ValueError(routing)
         self.poll_s = poll_s                          # pause between output-buffer polls while waiting for a marker
-        self.light_reset = light_reset                # reset(): re-initialize states and thresholds by events, without
-        self.arm_sleep_s = arm_sleep_s                #   re-applying the configuration (the run mode; measured equal)
+        self.light_reset = light_reset                # reset(): True, re-initialize states and thresholds by events, without
+        self.arm_sleep_s = arm_sleep_s                #   re-applying the configuration (measured equal); "config", re-apply
+        self._missing = None                          #   the configuration (its neurons_initial_value) and write only the
+                                                      #   addresses the download leaves unset (found once by a sentinel)
         self._configured = False
         self._spike_cache = {}                        # (core, physical channel, x, y) -> samna Spike, built once
         self.routing = routing                        # host: the host forwards spikes; chip: the chip routes them
@@ -250,35 +252,93 @@ class ChipBackend:
         return [got[a] for a in addrs]
 
     # ------------------------------------------------------------------ the backend interface
+    def _write_states(self, events):
+        for i in range(0, len(events), 4096):
+            self.inbuf.write(events[i:i + 4096])
+
+    def _state_events(self, value, per_core=None):
+        """WriteNeuronValue events: every physical address of every core (or per_core[l], a list of addresses) to
+        value (an int, or None for the core's v0)."""
+        evs = []
+        for l, (c, core, (a, _)) in enumerate(zip(self.cores, self.order, self.addr)):
+            for addr in (a if per_core is None else per_core[l]):
+                e = samna.speck2f.event.WriteNeuronValue()
+                e.layer, e.address, e.neuron_state = core, addr, int(c.v0 if value is None else value)
+                evs.append(e)
+        return evs
+
+    def _read_addresses(self, l, addrs, timeout=10.0):
+        """States at physical addresses of core l, in order (a missing read gives None)."""
+        core, got = self.order[l], {}
+        for i in range(0, len(addrs), 2000):
+            chunk = addrs[i:i + 2000]
+            self._drain()
+            reads = []
+            for a in chunk:
+                e = samna.speck2f.event.ReadNeuronValue(); e.layer, e.address = core, a; reads.append(e)
+            self.inbuf.write(reads)
+            want, t0 = set(chunk), time.time()
+            while time.time() - t0 < timeout and not want <= got.keys():
+                time.sleep(0.01)
+                for e in self._drain():
+                    if isinstance(e, samna.speck2f.event.NeuronValue) and e.layer == core:
+                        got[e.address] = e.neuron_state
+        return [got.get(a) for a in addrs]
+
+    def _find_missing(self):
+        """The addresses the configuration download leaves unset (samna's neurons_initial_value packing does not reach
+        every address of a large map): every address to a sentinel, the configuration re-applied, every address read."""
+        sentinel = 1234
+        self._write_states(self._state_events(sentinel))
+        self._fence(sentinel)
+        self.model.apply_configuration(self.cfg)
+        time.sleep(0.3)
+        self._fence(None)
+        missing = []
+        for l, (a, _) in enumerate(self.addr):
+            st = self._read_addresses(l, list(a))
+            missing.append([ad for ad, v in zip(a, st) if v != int(self.cores[l].v0)])
+        return missing
+
+    def _fence(self, value, timeout=10.0):
+        """Returns once every core's marker reads value (None: the core's v0): a state read is served after the writes
+        and the configuration queued before it."""
+        t0 = time.perf_counter()
+        while True:
+            got = [self.read_states_at(l, [(c.marker, 0, 0)])[0] for l, c in enumerate(self.cores)]
+            want = [int(c.v0 if value is None else value) for c in self.cores]
+            if got == want:
+                return
+            if time.perf_counter() - t0 > timeout:
+                raise RuntimeError(f"reset fence: marker states {got}, expected {want}")
+
     def reset(self):
         _t0 = time.perf_counter()
-        if self.light_reset and self._configured:
+        if self.light_reset == "config" and self._configured:
+            # the configuration (thresholds raised, every state v0 where the download reaches), then the rest by events
+            self.model.apply_configuration(self.cfg)
+            self._write_states(self._missing_events)
+            self._fence(None)
+        elif self.light_reset and self._configured:
             # the thresholds back to the raised value on every core (the configuration's value), then the states
             for l in range(len(self.cores)):
                 self.inbuf.write(reg_events(self.order[l], RAISED))
             time.sleep(0.02)
+            self._write_states(self._init_events)
+            self._fence(None)                           # the writes are applied before a read queued after them
         else:
             self.model.apply_configuration(self.cfg)
             time.sleep(0.4)
             self._configured = True
-        init = getattr(self, "_init_events", None)
-        if init is None:                                 # every neuron to v0; the same list for every image
-            init = []
-            for c, core, (a, _) in zip(self.cores, self.order, self.addr):
-                for addr in a:
-                    e = samna.speck2f.event.WriteNeuronValue(); e.layer, e.address, e.neuron_state = core, addr, int(c.v0)
-                    init.append(e)
-            self._init_events = init
-        for i in range(0, len(init), 4096):
-            self.inbuf.write(init[i:i + 4096])
-        if self.light_reset and self._configured:
-            # a fence: a state read of every core's last neuron returns only after the writes queued before it
-            for l, c in enumerate(self.cores):
-                got = self.read_states_at(l, [(c.marker, 0, 0)])
-                if got != [int(c.v0)]:
-                    raise RuntimeError(f"light reset: core {l} marker state {got} after init, expected {c.v0}")
-        else:
-            time.sleep(0.05 + 2e-5 * len(init))
+            self._init_events = self._state_events(None)  # every neuron to v0; the same list for every image
+            if self.light_reset == "config":
+                self._missing = self._find_missing()
+                self._missing_events = self._state_events(None, self._missing)
+                self._write_states(self._missing_events)
+                self._fence(None)
+            else:
+                self._write_states(self._init_events)
+                time.sleep(0.05 + 2e-5 * len(self._init_events))
         self.outbuf.get_events()                       # spikes of the reconfiguration itself are not the run's
         self.thr = [RAISED] * len(self.cores)
         self._pending = [[] for _ in self.cores]
