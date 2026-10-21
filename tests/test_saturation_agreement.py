@@ -35,3 +35,41 @@ def test_unbounded_readout_is_the_reference_logit():
     z_ref = torch.stack([reference_logits(layers, im, T, k=k).flatten() for im in img]).to(z.dtype)
     assert torch.equal(z, z_ref), float((z - z_ref).abs().max())
     assert not torch.equal(cnt_u[-1].flatten(1), z)            # the counts alone are not the readout
+
+
+def test_completion_window_limits_count_the_neurons_a_whole_window_drives_past_a_limit():
+    # completion accumulates the whole window before the first test, so the limit check is on v0 + the window drive:
+    # one image passes the ceiling with positive taps, one passes the floor with negative taps, one stays inside
+    from deploy.layers import Layer
+    from saturation_agreement import completion_window_limits
+    pos = Layer(name="p", w=torch.full((1, 1, 1, 1), 127, dtype=torch.long), theta=100, v0=50, stride=1, pad=0,
+                in_hw=1, out_hw=1, bias=torch.zeros(1, dtype=torch.long))
+    neg = Layer(name="n", w=torch.full((1, 1, 1, 1), -127, dtype=torch.long), theta=100, v0=50, stride=1, pad=0,
+                in_hw=1, out_hw=1, bias=torch.zeros(1, dtype=torch.long))
+    x0 = torch.tensor([[[[31.0]]], [[[1.0]]]])                 # per-step counts; the window total is T * x0
+    T = 32
+    ceil_hits, floor_hits, can_hits = completion_window_limits([pos], x0, T)
+    assert ceil_hits == [1] and floor_hits == [0] and can_hits == [1]      # 50 + 127 * 31 * 32 passes 32,767
+    ceil_hits, floor_hits, can_hits = completion_window_limits([neg], x0, T)
+    assert ceil_hits == [0] and floor_hits == [1] and can_hits == [1]      # 50 - 127 * 31 * 32 passes -32,768
+    ceil_hits, floor_hits, can_hits = completion_window_limits([pos], x0[1:], T)
+    assert ceil_hits == [0] and floor_hits == [0] and can_hits == [0]
+
+
+def test_layers_for_applies_the_completion_normalization_only_when_given_images():
+    import tempfile
+    from train_speck import run
+    from deploy.layers import layers_from_checkpoint
+    from saturation_agreement import layers_for
+    from test_speck_recipe import _tiny_loaders
+    loaders = _tiny_loaders()
+    with tempfile.TemporaryDirectory() as d:
+        f = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "float", "--norm", "bn", "--act", "qcfs",
+                 "--epochs", "1", "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        q = run(["--arch", "vgg8_speck", "--L", "3", "--stage", "qat", "--epochs", "1", "--init-from", f["ckpt"],
+                 "--out-dir", d, "--snn-T", "0"], loaders=loaders)
+        raw = [L.theta for L in layers_from_checkpoint(q["ckpt"])]
+        plain = [L.theta for L in layers_for(q["ckpt"], T=3, cal_images=None)]
+        norm = [L.theta for L in layers_for(q["ckpt"], T=3, cal_images=loaders["cal"])]
+    assert plain == raw
+    assert len(norm) == len(raw) and all(a <= b for a, b in zip(norm, raw))
