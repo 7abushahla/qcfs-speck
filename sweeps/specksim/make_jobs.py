@@ -27,8 +27,10 @@ SECONDS = {("vgg16", 2): {"step": 44, "completion": 43, "native": 121},      # h
 # one exclusive hpc node per job (96 cores, 369 GB; Slurm does not account memory here, so exclusivity is the only guard):
 # VGG-16 peaks at 15.2 GB per process (completion, L = 32), 22 per node; VGG-9 under 2 GB, 90 per node. The account's
 # limit is about 30 jobs in the queue, so the submitter keeps 27 in flight.
-PER_JOB = {"vgg16": 22, "vgg9fc": 90}
-MAXQ = 27
+PER_JOB = {"vgg16": 60, "vgg9fc": 90}      # with one runner per shard a VGG-16 process stays near 5 GB: 60 per node
+MAXQ = int(__import__("os").environ.get("SPECKSIM_MAXQ", 8))   # the hpc pool gave 8 nodes on 22 October
+# cells run elsewhere (the 4090 machine took VGG-9 at L = 2, 4, 8): SPECKSIM_EXCLUDE="vgg9fc:2,vgg9fc:4,vgg9fc:8"
+EXCLUDE = {tuple(x.split(":")) for x in __import__("os").environ.get("SPECKSIM_EXCLUDE", "").split(",") if x}
 TP = "/shared/b00090279/conda/envs/qcfs-speck/bin/python"
 SP = "/home/b00090279/specksim-venv/bin/python"
 ROOT = "/shared/b00090279/qcfs-speck"
@@ -80,6 +82,8 @@ def main():
     shards, total_cpu_s = [], 0.0
     for arch in ("vgg16", "vgg9fc"):
         for L in LS:
+            if (arch, str(L)) in EXCLUDE:
+                continue
             exp_file = f"results/validate/campaign/test_{arch}_L{L}_s{SEEDS[arch][L]}.pt"
             for schedule in SCHEDULES:
                 s = seconds(arch, L, schedule)
@@ -112,7 +116,7 @@ def main():
     for a, L, sc, e, st, n, t in shards:
         by[a] = by.get(a, 0) + t
     print(f"{len(shards)} shards in {len(jobs)} exclusive-node jobs; {total_cpu_s/3600:.0f} CPU-hours "
-          f"({', '.join(f'{a} {v/3600:.0f}' for a, v in by.items())}); at 27 nodes about {total_cpu_s/3600/(27*22):.0f} h wall")
+          f"({', '.join(f'{a} {v/3600:.0f}' for a, v in by.items())}); at {MAXQ} nodes about {total_cpu_s/3600/(MAXQ*PER_JOB['vgg16']):.0f} h wall")
 
 
 if __name__ == "__main__":
