@@ -20,20 +20,23 @@ SCHEDULES = ("step", "completion", "native")
 N_TEST = 10000
 TARGET_S = 90 * 60
 # per-image seconds on a cpu node (one process, one thread), measured 22 October; None = to be measured
-SECONDS = {("vgg16", 2): {"step": None, "completion": None, "native": None},
-           ("vgg16", 32): {"step": None, "completion": None, "native": None},
-           ("vgg9fc", 8): {"step": None, "completion": None, "native": None},
-           ("vgg9fc", 32): {"step": None, "completion": None, "native": None}}
+SECONDS = {("vgg16", 2): {"step": 44, "completion": 43, "native": 121},      # hpc node (AMD EPYC 7R13), one process per core
+           ("vgg16", 32): {"step": 198, "completion": 165, "native": 298},
+           ("vgg9fc", 8): {"step": 4.8, "completion": 5.0, "native": 7.7},
+           ("vgg9fc", 32): {"step": 22, "completion": 23, "native": 32}}       # VGG-9 at L = 32 from the small cpu node (upper bound)
+MEM = {"vgg16": "330G", "vgg9fc": "60G"}      # VGG-16 peaks at 15.2 GB per process (completion, L = 32); 20 per hpc node
+PER_JOB = 20
 TP = "/shared/b00090279/conda/envs/qcfs-speck/bin/python"
 SP = "/home/b00090279/specksim-venv/bin/python"
 ROOT = "/shared/b00090279/qcfs-speck"
 HEADER = """#!/bin/bash
 #SBATCH --job-name={name}
-#SBATCH --partition=cpu
+#SBATCH --partition={partition}
 #SBATCH --cpus-per-task={cpus}
 #SBATCH --mem={mem}
 #SBATCH --time={time}
 #SBATCH --output=logs/slurm/%x-%j.out
+#SBATCH --no-requeue
 set -u
 cd {root}
 export CIFAR10_ROOT={root}/data/cifar10 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -58,7 +61,7 @@ def seconds(arch, L, schedule):
 
 def write_exports():
     JOBS.mkdir(exist_ok=True)
-    exp = HEADER.format(name="specksim-export", cpus=8, mem="14G", time="06:00:00", root=ROOT) + "#SBATCH --array=0-9\n"
+    exp = HEADER.format(name="specksim-export", partition="cpu", cpus=8, mem="14G", time="06:00:00", root=ROOT) + "#SBATCH --array=0-9\n"
     exp = exp.replace("OMP_NUM_THREADS=1 MKL_NUM_THREADS=1", "OMP_NUM_THREADS=8 MKL_NUM_THREADS=8")
     exp += "CK=(" + " ".join(f"{a}:{L}:{SEEDS[a][L]}" for a in ("vgg16", "vgg9fc") for L in LS) + ")\n"
     exp += 'IFS=: read arch L seed <<< "${CK[$SLURM_ARRAY_TASK_ID]}"\n'
@@ -82,21 +85,27 @@ def main():
                     shards.append((arch, L, schedule, exp_file, start, n, s * n))
                     total_cpu_s += s * n
     (JOBS / "shards.txt").write_text("\n".join(f"{a} {L} {sc} {e} {st} {n} {int(t)}" for a, L, sc, e, st, n, t in shards) + "\n")
-    # jobs of 8 shards, the longest first so that the tail is short
-    shards.sort(key=lambda r: -r[6])
-    per_job = 8
-    jobs = [shards[i:i + per_job] for i in range(0, len(shards), per_job)]
+    # jobs of PER_JOB shards of one architecture on one hpc node, the longest shards first so that the tail is short
+    jobs = []
+    for arch in ("vgg16", "vgg9fc"):
+        mine = sorted((r for r in shards if r[0] == arch), key=lambda r: -r[6])
+        jobs += [mine[i:i + PER_JOB] for i in range(0, len(mine), PER_JOB)]
     for j, group in enumerate(jobs):
+        arch = group[0][0]
         longest = max(r[6] for r in group)
         hours = min(48, max(1, math.ceil(1.6 * longest / 3600 + 0.5)))
-        body = HEADER.format(name=f"specksim-{j:03d}", cpus=8, mem="14G", time=f"{hours:02d}:00:00", root=ROOT)
+        body = HEADER.format(name=f"specksim-{j:03d}", partition="hpc", cpus=PER_JOB, mem=MEM[arch], time=f"{hours:02d}:00:00", root=ROOT)
         body += "run() { " + SP + ' Speck/run/validate.py vgg "$1" --T "$2" --n "$4" --offset "$3" --schedules "$5" --out-dir results/validate/campaign/sim --skip-existing > "logs/specksim/$6.log" 2>&1; echo "exit $? $6"; }\nexport -f run; mkdir -p logs/specksim\n'
         body += "printf '%s\\n' " + " ".join(f'"{e} {L} {st} {n} {sc} {a}_L{L}_{sc}_{st}-{st+n}"' for a, L, sc, e, st, n, t in group)
-        body += ' | xargs -P 8 -L 1 bash -c \'run $0 $1 $2 $3 $4 $5\'\n'
+        body += f' | xargs -P {PER_JOB} -L 1 bash -c \'run $0 $1 $2 $3 $4 $5\'\n'
         (JOBS / f"j{j:03d}.sh").write_text(body)
-    sub = "#!/bin/bash\n# submits the shard jobs, keeping at most $MAXQ (default 12) of them queued or running\ncd " + ROOT + "\nMAXQ=${MAXQ:-12}\nfor f in sweeps/specksim/jobs/j*.sh; do\n  while [ $(squeue -u $USER -h -n $(basename ${f%.sh}) | wc -l) -gt 0 ] || [ $(squeue -u $USER -h -o %j | grep -c '^specksim-[0-9]') -ge $MAXQ ]; do sleep 60; done\n  sbatch \"$f\" | tee -a logs/specksim_submitted.txt\ndone\n"
+    sub = "#!/bin/bash\n#SBATCH --job-name=specksim-submitter\n#SBATCH --partition=cpu\n#SBATCH --cpus-per-task=1\n#SBATCH --mem=1G\n#SBATCH --time=14-00:00:00\n#SBATCH --output=logs/slurm/%x-%j.out\n# submits the shard jobs once every export exists, keeping at most $MAXQ (default 5, 100 CPUs) queued or running\ncd " + ROOT + "\nMAXQ=${MAXQ:-5}\nuntil [ $(ls results/validate/campaign/test_*.pt 2>/dev/null | wc -l) -ge 10 ]; do sleep 120; done\nfor f in sweeps/specksim/jobs/j*.sh; do\n  while [ $(squeue -u $USER -h -n $(basename ${f%.sh}) | wc -l) -gt 0 ] || [ $(squeue -u $USER -h -o %j | grep -c '^specksim-[0-9]') -ge $MAXQ ]; do sleep 60; done\n  sbatch \"$f\" | tee -a logs/specksim_submitted.txt\ndone\n"
     (JOBS / "submit_shards.sh").write_text(sub)
-    print(f"{len(shards)} shards in {len(jobs)} jobs of {per_job}; {total_cpu_s/3600:.0f} CPU-hours; at 96 concurrent processes about {total_cpu_s/3600/96:.1f} h wall")
+    by = {}
+    for a, L, sc, e, st, n, t in shards:
+        by[a] = by.get(a, 0) + t
+    print(f"{len(shards)} shards in {len(jobs)} jobs of {PER_JOB}; {total_cpu_s/3600:.0f} CPU-hours "
+          f"({', '.join(f'{a} {v/3600:.0f}' for a, v in by.items())}); at 100 concurrent processes about {total_cpu_s/3600/100:.0f} h wall")
 
 
 if __name__ == "__main__":

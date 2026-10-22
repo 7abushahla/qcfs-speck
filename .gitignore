@@ -25,3 +25,5 @@ __pycache__/
 *-checkpoints/
 
 .DS_Store
+
+sweeps/specksim/jobs/
