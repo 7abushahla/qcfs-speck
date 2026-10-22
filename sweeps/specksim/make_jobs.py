@@ -24,8 +24,11 @@ SECONDS = {("vgg16", 2): {"step": 44, "completion": 43, "native": 121},      # h
            ("vgg16", 32): {"step": 198, "completion": 165, "native": 298},
            ("vgg9fc", 8): {"step": 4.8, "completion": 5.0, "native": 7.7},
            ("vgg9fc", 32): {"step": 22, "completion": 23, "native": 32}}       # VGG-9 at L = 32 from the small cpu node (upper bound)
-MEM = {"vgg16": "330G", "vgg9fc": "60G"}      # VGG-16 peaks at 15.2 GB per process (completion, L = 32); 20 per hpc node
-PER_JOB = 20
+# one exclusive hpc node per job (96 cores, 369 GB; Slurm does not account memory here, so exclusivity is the only guard):
+# VGG-16 peaks at 15.2 GB per process (completion, L = 32), 22 per node; VGG-9 under 2 GB, 90 per node. The account's
+# limit is about 30 jobs in the queue, so the submitter keeps 27 in flight.
+PER_JOB = {"vgg16": 22, "vgg9fc": 90}
+MAXQ = 27
 TP = "/shared/b00090279/conda/envs/qcfs-speck/bin/python"
 SP = "/home/b00090279/specksim-venv/bin/python"
 ROOT = "/shared/b00090279/qcfs-speck"
@@ -90,23 +93,26 @@ def main():
     jobs = []
     for arch in ("vgg16", "vgg9fc"):
         mine = sorted((r for r in shards if r[0] == arch), key=lambda r: -r[6])
-        jobs += [mine[i:i + PER_JOB] for i in range(0, len(mine), PER_JOB)]
+        per = PER_JOB[arch]
+        jobs += [mine[i:i + per] for i in range(0, len(mine), per)]
     for j, group in enumerate(jobs):
         arch = group[0][0]
+        per = PER_JOB[arch]
         longest = max(r[6] for r in group)
         hours = min(48, max(1, math.ceil(1.6 * longest / 3600 + 0.5)))
-        body = HEADER.format(name=f"specksim-{j:03d}", partition="hpc", cpus=PER_JOB, mem=MEM[arch], time=f"{hours:02d}:00:00", root=ROOT)
+        body = HEADER.format(name=f"specksim-{j:03d}", partition="hpc", cpus=per, mem="0", time=f"{hours:02d}:00:00", root=ROOT)
+        body = body.replace("#SBATCH --no-requeue\n", "#SBATCH --no-requeue\n#SBATCH --exclusive\n")
         body += "run() { " + SP + ' Speck/run/validate.py vgg "$1" --T "$2" --n "$4" --offset "$3" --schedules "$5" --out-dir results/validate/campaign/sim --skip-existing > "logs/specksim/$6.log" 2>&1; echo "exit $? $6"; }\nexport -f run; mkdir -p logs/specksim\n'
         body += "printf '%s\\n' " + " ".join(f'"{e} {L} {st} {n} {sc} {a}_L{L}_{sc}_{st}-{st+n}"' for a, L, sc, e, st, n, t in group)
-        body += f' | xargs -P {PER_JOB} -L 1 bash -c \'run $0 $1 $2 $3 $4 $5\'\n'
+        body += f' | xargs -P {per} -L 1 bash -c \'run $0 $1 $2 $3 $4 $5\'\n'
         (JOBS / f"j{j:03d}.sh").write_text(body)
-    sub = "#!/bin/bash\n#SBATCH --job-name=specksim-submitter\n#SBATCH --partition=cpu\n#SBATCH --cpus-per-task=1\n#SBATCH --mem=1G\n#SBATCH --time=14-00:00:00\n#SBATCH --output=logs/slurm/%x-%j.out\n# submits the shard jobs once every export exists, keeping at most $MAXQ (default 5, 100 CPUs) queued or running\ncd " + ROOT + "\nMAXQ=${MAXQ:-5}\nuntil [ $(ls results/validate/campaign/test_*.pt 2>/dev/null | wc -l) -ge 10 ]; do sleep 120; done\nfor f in sweeps/specksim/jobs/j*.sh; do\n  while [ $(squeue -u $USER -h -n $(basename ${f%.sh}) | wc -l) -gt 0 ] || [ $(squeue -u $USER -h -o %j | grep -c '^specksim-[0-9]') -ge $MAXQ ]; do sleep 60; done\n  sbatch \"$f\" | tee -a logs/specksim_submitted.txt\ndone\n"
+    sub = "#!/bin/bash\n#SBATCH --job-name=specksim-submitter\n#SBATCH --partition=cpu\n#SBATCH --cpus-per-task=1\n#SBATCH --mem=1G\n#SBATCH --time=14-00:00:00\n#SBATCH --output=logs/slurm/%x-%j.out\n# submits the shard jobs once every export exists, keeping at most $MAXQ queued or running (the account allows about 30 jobs)\ncd " + ROOT + "\nMAXQ=${MAXQ:-" + str(MAXQ) + "}\nuntil [ $(ls results/validate/campaign/test_*.pt 2>/dev/null | wc -l) -ge 10 ]; do sleep 120; done\nfor f in sweeps/specksim/jobs/j*.sh; do\n  while [ $(squeue -u $USER -h -n $(basename ${f%.sh}) | wc -l) -gt 0 ] || [ $(squeue -u $USER -h -o %j | grep -c '^specksim-[0-9]') -ge $MAXQ ]; do sleep 60; done\n  sbatch \"$f\" | tee -a logs/specksim_submitted.txt\ndone\n"
     (JOBS / "submit_shards.sh").write_text(sub)
     by = {}
     for a, L, sc, e, st, n, t in shards:
         by[a] = by.get(a, 0) + t
-    print(f"{len(shards)} shards in {len(jobs)} jobs of {PER_JOB}; {total_cpu_s/3600:.0f} CPU-hours "
-          f"({', '.join(f'{a} {v/3600:.0f}' for a, v in by.items())}); at 100 concurrent processes about {total_cpu_s/3600/100:.0f} h wall")
+    print(f"{len(shards)} shards in {len(jobs)} exclusive-node jobs; {total_cpu_s/3600:.0f} CPU-hours "
+          f"({', '.join(f'{a} {v/3600:.0f}' for a, v in by.items())}); at 27 nodes about {total_cpu_s/3600/(27*22):.0f} h wall")
 
 
 if __name__ == "__main__":
