@@ -29,6 +29,11 @@ SECONDS = {("vgg16", 2): {"step": 44, "completion": 43, "native": 121},      # h
 # limit is about 30 jobs in the queue, so the submitter keeps 27 in flight.
 PER_JOB = {"vgg16": 45, "vgg9fc": 90}      # 60 VGG-16 processes per node lost about 9 of 60 shards to the memory limit; 45 holds
 ONLY_MISSING = bool(__import__("os").environ.get("SPECKSIM_ONLY_MISSING"))   # shards whose result file exists are left out
+SMALL = bool(__import__("os").environ.get("SPECKSIM_SMALL"))   # the cpu partition (8 vCPUs, 15.5 GB): 2 VGG-16 or 7 VGG-9 processes
+if SMALL:
+    PER_JOB = {"vgg16": 2, "vgg9fc": 7}
+JOB_PREFIX = "k" if SMALL else "j"
+PARTITION = "cpu" if SMALL else "hpc"
 MAXQ = int(__import__("os").environ.get("SPECKSIM_MAXQ", 8))   # the hpc pool gave 8 nodes on 22 October
 # cells run elsewhere (the 4090 machine took VGG-9 at L = 2, 4, 8): SPECKSIM_EXCLUDE="vgg9fc:2,vgg9fc:4,vgg9fc:8"
 EXCLUDE = {tuple(x.split(":")) for x in __import__("os").environ.get("SPECKSIM_EXCLUDE", "").split(",") if x}
@@ -108,12 +113,12 @@ def main():
         per = PER_JOB[arch]
         longest = max(r[6] for r in group)
         hours = min(48, max(1, math.ceil(1.6 * longest / 3600 + 0.5)))
-        body = HEADER.format(name=f"specksim-{j:03d}", partition="hpc", cpus=per, mem="0", time=f"{hours:02d}:00:00", root=ROOT)
+        body = HEADER.format(name=f"specksim-{j:03d}", partition=PARTITION, cpus=(per if not SMALL else (8 if arch == "vgg16" else 7)), mem="0", time=f"{hours:02d}:00:00", root=ROOT)
         body = body.replace("#SBATCH --no-requeue\n", "#SBATCH --no-requeue\n#SBATCH --exclusive\n")
         body += "run() { " + SP + ' Speck/run/validate.py vgg "$1" --T "$2" --n "$4" --offset "$3" --schedules "$5" --out-dir results/validate/campaign/sim --skip-existing > "logs/specksim/$6.log" 2>&1; echo "exit $? $6"; }\nexport -f run; mkdir -p logs/specksim\n'
         body += "printf '%s\\n' " + " ".join(f'"{e} {L} {st} {n} {sc} sim_test_{a}_L{L}_s{SEEDS[a][L]}_{sc}_T{L}_{st}-{st+n}"' for a, L, sc, e, st, n, t in group)
         body += f' | xargs -P {per} -L 1 bash -c \'run $0 $1 $2 $3 $4 $5\'\n'
-        (JOBS / f"j{j:03d}.sh").write_text(body)
+        (JOBS / f"{JOB_PREFIX}{j:03d}.sh").write_text(body)
     sub = """#!/bin/bash
 # Keeps the shard jobs flowing until every shard of every job file has its result: a pass submits each job whose shards
 # are not all done and whose name is not in the queue (a job the cloud never ran, NODE_FAIL at zero seconds, comes back
@@ -124,21 +129,21 @@ SIM=results/validate/campaign/sim
 job_done() { for sh in $(grep -oE '"results/validate/campaign/test_[^ ]+ [0-9]+ [0-9]+ [0-9]+ [a-z]+ [^"]+"' "$1" | tr -d '"' | awk '{print $6}'); do [ -f "$SIM/$sh.json" ] || return 1; done; return 0; }
 while :; do
   left=0
-  for f in sweeps/specksim/jobs/j*.sh; do
+  for f in sweeps/specksim/jobs/""" + JOB_PREFIX + """*.sh; do
     name=$(basename ${f%.sh}); job_done "$f" && continue; left=$((left+1))
     [ $(squeue -u $USER -h -n specksim-$name | wc -l) -gt 0 ] && continue
-    while [ $(squeue -u $USER -h -o %j | grep -c '^specksim-j') -ge $MAXQ ]; do sleep 60; done
+    while [ $(squeue -u $USER -h -o %j | grep -c '^specksim-""" + JOB_PREFIX + """') -ge $MAXQ ]; do sleep 60; done
     sbatch --job-name=specksim-$name "$f" | tee -a logs/specksim_submitted.txt
   done
   [ $left -eq 0 ] && { echo "all shards done $(date)"; break; }
   sleep 300
 done
 """
-    (JOBS / "submit_shards.sh").write_text(sub)
+    (JOBS / ("submit_small.sh" if SMALL else "submit_shards.sh")).write_text(sub)
     by = {}
     for a, L, sc, e, st, n, t in shards:
         by[a] = by.get(a, 0) + t
-    print(f"{len(shards)} shards in {len(jobs)} exclusive-node jobs; {total_cpu_s/3600:.0f} CPU-hours "
+    print(f"{len(shards)} shards in {len(jobs)} {'cpu-node' if SMALL else 'exclusive-node'} jobs; {total_cpu_s/3600:.0f} CPU-hours "
           f"({', '.join(f'{a} {v/3600:.0f}' for a, v in by.items())}); at {MAXQ} nodes about {total_cpu_s/3600/(MAXQ*PER_JOB['vgg16']):.0f} h wall")
 
 
