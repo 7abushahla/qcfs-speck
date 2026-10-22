@@ -64,13 +64,21 @@ def _neurons(cores):
     return sum(c.cout * c.out_hw * c.out_hw for c in cores)
 
 
-def run_case(name, layers, inputs, T, x0, schedule="step", k=4, round_bias=False):
+def make_runner(layers, schedule="step", k=4, round_bias=False):
+    """One Specksim backend and runner, reusable across images (Runner.run resets every state). Building the Specksim
+    networks of VGG-16 takes 18 s and 3.8 GB, which run_case used to pay per image and never gave back."""
     sb = SpecksimBackend()
-    r = Runner(layers, sb, schedule, shadow=ReferenceBackend(), k=k, round_bias=round_bias)
+    return Runner(layers, sb, schedule, shadow=ReferenceBackend(), k=k, round_bias=round_bias)
+
+
+def run_case(name, layers, inputs, T, x0, schedule="step", k=4, round_bias=False, runner=None):
+    r = runner if runner is not None else make_runner(layers, schedule, k, round_bias)
+    sb = r.backend
+    replayed_before = sb.replayed_phases
     t0 = time.time()
     out = r.run(inputs, T)
     res = dict(case=name, schedule=schedule, T=T, neurons=_neurons(r.cores), steps=T, **_summary(out),
-               neuron_steps=_neurons(r.cores) * T, replayed_phases=sb.replayed_phases, seconds=round(time.time() - t0, 2),
+               neuron_steps=_neurons(r.cores) * T, replayed_phases=sb.replayed_phases - replayed_before, seconds=round(time.time() - t0, 2),
                spikes_per_layer=[int(sum(c.sum() for c in cl)) for cl in out["counts"]])
     sat = [int(sum(s.sum() for s in sl if s is not None)) for sl in out["saturation"]]
     res["saturated_neuron_steps_per_layer"] = sat
@@ -172,10 +180,11 @@ def vgg(path, Ts, n, schedules, round_bias=False, offset=0, out_dir=None):
         for T in Ts:
             rows, logs = [], []
             t0 = time.time()
+            runner = make_runner(layers, schedule, k, round_bias)
             for i in range(offset, end):
                 img = imgs[i]
                 res, out, r = run_case(f"{tag}_img{i}", layers, img, T, image_planes(img, k), schedule, k,
-                                       round_bias)
+                                       round_bias, runner=runner)
                 dep = deployed_layers(layers, r.cores)
                 res["label"] = int(labels[i])
                 # the output layer is read, not spiked: decisions from the logits theta c + u(T) - theta/2
