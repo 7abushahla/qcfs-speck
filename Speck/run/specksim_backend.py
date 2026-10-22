@@ -48,7 +48,9 @@ class _Core(ChipRuleLayer):
         self.marker, self.mark_ch = marker, mark_ch
         self.sentinel_markers = 0
 
-    def _run(self, items, timeout=60.0):
+    def _run(self, items, timeout=1800.0):
+        # the marker always arrives in Specksim (it is deterministic); the timeout only guards a hang. Under a full node
+        # (22 processes) a 40k-event phase of VGG-16 can take minutes, which the former 60 s turned into failures.
         """Write the events, poll until the marker at (0, 0) has fired, drain, return the outputs as (f, x, y)."""
         net = self.sim
         spikes = net.xytp_to_specksim_spikes(self._events(items))
