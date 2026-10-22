@@ -57,6 +57,8 @@ def main():
     ap.add_argument("--out-dir", default="results/exec")
     ap.add_argument("--tag", default="")
     a = ap.parse_args()
+    if a.free and a.schedule != "native":
+        ap.error("--free applies to --schedule native only")
 
     layers, imgs, labels, k, meta = load_layers(a.export)
     end = min(a.start + a.n, len(imgs))
@@ -106,7 +108,7 @@ def main():
         row = dict(image=i, label=int(labels[i]), prediction=chk["prediction"], reference_prediction=chk["reference_prediction"],
                    mismatch=chk["mismatch"], mismatch_per_layer=chk["per_layer"],
                    compared=chk.get("neuron_steps", chk.get("neurons")), output_saturated=int(out["readout"]["saturated"]),
-                   markers_ok=bool(out["markers_ok"]), dead_spikes=int(out["dead_spikes"]), phases=len(out["log"]),
+                   markers_ok=bool(out["markers_ok"]), stamp_anomalies=int(chip.book.anomalies), dead_spikes=int(out["dead_spikes"]), phases=len(out["log"]),
                    host_ms_median=float(np.median(hm)) if hm else None, host_ms_max=float(max(hm)) if hm else None,
                    write_ms_median=float(np.median(wm)) if wm else None, phase_wall_ms_sum=float(sum(wall)) if wall else None,
                    lag_us_max=max(lags, default=None), late_spikes=len(chip.late), seconds=round(time.time() - t1, 2),
@@ -128,6 +130,7 @@ def main():
                    mismatch=sum(x["mismatch"] for x in ok), compared=sum(x["compared"] for x in ok),
                    output_saturated=sum(x["output_saturated"] for x in ok),
                    markers_ok=all(x["markers_ok"] for x in ok) and len(ok) == len(rows),
+                   stamp_anomalies=sum(x["stamp_anomalies"] for x in ok),
                    host_ms_median=float(np.median([x["host_ms_median"] for x in ok if x["host_ms_median"] is not None])) if ok else None,
                    lag_us_max=max((x["lag_us_max"] for x in ok if x["lag_us_max"] is not None), default=None),
                    seconds_per_image=round(float(np.mean([x["seconds"] for x in ok])), 2) if ok else None)

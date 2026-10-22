@@ -593,7 +593,7 @@ class Runner:
             b.reset()
         # a core that holds keeps its last event (the previous image's closing mark) across a reset by events; only a
         # reconfiguration clears it, so under the backend's light reset the held events carry over to this image
-        if not (getattr(self.backend, "light_reset", False) and getattr(self, "held", None) is not None):
+        if not (getattr(self.backend, "light_reset", False) is True and getattr(self, "held", None) is not None):
             self.held = [None] * nL
         self.prearmed = [False] * nL
         self.thr = [RAISED] * nL
@@ -757,8 +757,20 @@ class Runner:
             orders.append(order)
             tails.append(c.plan.raised + c.settle() + [c.mark_event()] + ([order[0]] if h else []))
         budget = self.inflight_budget
-        while any(t[l] < T for l in range(nL)):
+        settled_fn = getattr(self.backend, "settled", None)
+        settling = {}                             # core -> (step, spikes): closed on its marker, trailing spikes pending
+        while any(t[l] < T for l in range(nL)) or settling:
             progressed = False
+            for l in list(settling):              # a step is counted and routed once its phases have settled
+                retro = settled_fn(l)
+                if retro is None:
+                    continue
+                tt, spikes = settling.pop(l)
+                spikes = spikes + retro
+                self._finish_step(l, tt, spikes, out, False)
+                if not self.cores[l].last:
+                    routed[l + 1][tt] = route_spikes(spikes, self.cores[l].pool_after, self.cores[l].cout + 1)
+                progressed = True
             first = True                              # the lowest core with a ready phase is issued regardless
             for l, c in enumerate(self.cores):
                 if stage[l] is None and t[l] < T and t[l] in routed[l]:
@@ -803,9 +815,12 @@ class Runner:
                     self._record_phase(out, l, t[l], "frame", rec)
                     self._set_threshold(l, RAISED)
                     spikes = sp1[l] + sp
-                    self._finish_step(l, t[l], spikes, out, False)
-                    if not c.last:
-                        routed[l + 1][t[l]] = route_spikes(spikes, c.pool_after, c.cout + 1)
+                    if settled_fn is None:
+                        self._finish_step(l, t[l], spikes, out, False)
+                        if not c.last:
+                            routed[l + 1][t[l]] = route_spikes(spikes, c.pool_after, c.cout + 1)
+                    else:
+                        settling[l] = (t[l], spikes)
                     t[l] += 1
                     stage[l] = None
             if not progressed and self._poll_s:

@@ -42,6 +42,7 @@ from sinabs.layers import IAFSqueeze, SumPool2d  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from h8_scale import DEVICE, REG_HI, REG_LO, REG_STRIDE, neuron_address, reg_events, spike  # noqa: E402
+from run.phasebook import PhaseBook  # noqa: E402
 from run.runner import FLOOR, RAISED  # noqa: E402
 
 
@@ -64,7 +65,8 @@ class ChipBackend:
     name = "speck2f"
 
     def __init__(self, device=DEVICE, low=FLOOR, timeout=3.0, drain_polls=3, post_barrier_s=0.0, monitor_off=(),
-                 routing="host", stamp_us=None, stamp_step=1, poll_s=0.0005, light_reset=False, arm_sleep_s=0.002):
+                 routing="host", stamp_us=None, stamp_step=1, poll_s=0.0005, light_reset=False, arm_sleep_s=0.002,
+                 settle_us=2000, gap_us=5000, settle_host_s=0.006):
         if routing not in ("host", "chip"):
             raise ValueError(routing)
         self.poll_s = poll_s                          # pause between output-buffer polls while waiting for a marker
@@ -73,6 +75,7 @@ class ChipBackend:
         self._missing = None                          #   the configuration (its neurons_initial_value) and write only the
                                                       #   addresses the download leaves unset (found once by a sentinel)
         self._configured = False
+        self.settle_us, self.gap_us, self.settle_host_s = settle_us, gap_us, settle_host_s   # PhaseBook (attribution by stamp)
         self._spike_cache = {}                        # (core, physical channel, x, y) -> samna Spike, built once
         self.routing = routing                        # host: the host forwards spikes; chip: the chip routes them
         self.stamp_us = stamp_us                      # diagnostic: stamp a phase's events stamp_us + stamp_step * i after a
@@ -171,7 +174,7 @@ class ChipBackend:
                     for x in range(c.out_hw):
                         a.append(chip_neuron_address(x, y, fp, self.nout_phys(l), c.out_hw)); idx.append((self.f_log[l][fp], y, x))
             self.addr.append((a, idx))
-        self._pending = [[] for _ in cores]
+        self.book = PhaseBook(len(cores), self.settle_us, self.gap_us, self.settle_host_s)
         self._t0s = [None] * len(cores)
         self._n_sent_by, self._write_ms_by = [None] * len(cores), [None] * len(cores)
         self._seen = [None] * len(cores)              # poll_marker: (time the marker was seen, spikes pending then)
@@ -341,7 +344,9 @@ class ChipBackend:
                 time.sleep(0.05 + 2e-5 * len(self._init_events))
         self.outbuf.get_events()                       # spikes of the reconfiguration itself are not the run's
         self.thr = [RAISED] * len(self.cores)
-        self._pending = [[] for _ in self.cores]
+        self.book.reset()
+        self._seen = [None] * len(self.cores)
+        self._t0s = [None] * len(self.cores)
         self.late, self.lags, self.dead_spikes = [], [], 0
         self.last_reset_s = time.perf_counter() - _t0
 
@@ -390,7 +395,7 @@ class ChipBackend:
                 if f is None:
                     self.dead_spikes += 1                  # a dead physical feature fired: never expected
                     continue
-                self._pending[l].append((f, int(e.x), int(e.y), int(e.timestamp)))
+                self.book.add(l, f, int(e.x), int(e.y), int(e.timestamp))
 
     def wait_marker(self, l):
         c = self.cores[l]
@@ -419,23 +424,35 @@ class ChipBackend:
             extra = self._pending[l][n_before:]
             if extra:
                 self.late.append((l, len(extra)))      # spikes of this phase that reached the host after the drain
-        sp = self._pending[l]; self._pending[l] = []
-        self.last_raw = list(sp)                       # (f, x, y, chip timestamp) of this phase, for diagnostics
-        mk = [t for f, x, y, t in sp if f == c.marker and x == 0 and y == 0]
-        others_ts = [t for f, x, y, t in sp if not (f == c.marker and x == 0 and y == 0)]
-        lag = (max(others_ts) - mk[0]) if (mk and others_ts) else None       # last real spike's stamp minus the marker's
-        last_us = max((t for _, _, _, t in sp), default=None)                  # the phase's last spike, chip clock
-        self.lags.append((l, lag))
-        others = [k for k, p in enumerate(self._pending) if p]
-        return dict(ok=found and len(mk) == 1, markers=len(mk), host_ms=host_ms, chip_us=mk[0] if mk else None,
-                    spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag, last_us=last_us,
-                    write_ms=getattr(self, "write_ms", None), n_sent=getattr(self, "_n_sent", None))
+        r = self._close_phase(l, found, host_ms)
+        if found:                                      # the phase's trailing spikes, by stamp, before it is used
+            while True:
+                retro = self.settled(l)
+                if retro is not None:
+                    break
+                time.sleep(0.0005)
+            r["spikes"] = r["spikes"] + retro
+            r["retro"] = len(retro)
+        return r
+
+    @property
+    def _pending(self):
+        return self.book._pending
+
+    def settled(self, l):
+        """The late spikes, as (f, x, y), of core l's closed phases once the output stream has passed their trailing
+        window (or settle_host_s has passed); None while it has not. The caller adds them to the phase before counting
+        and routing it."""
+        self._drain()
+        sp = self.book.settled(l, time.perf_counter())
+        return None if sp is None else [(f, x, y) for f, x, y, _ in sp]
 
     def _close_phase(self, l, found, host_ms):
-        sp = self._pending[l]; self._pending[l] = []
         c = self.cores[l]
-        self.last_raw = list(sp)
+        sp = list(self._pending[l])
         mk = [t for f, x, y, t in sp if f == c.marker and x == 0 and y == 0]
+        self.book.close(l, mk[0] if mk else (self.book.last_stamp or 0), time.perf_counter())
+        self.last_raw = list(sp)
         others_ts = [t for f, x, y, t in sp if not (f == c.marker and x == 0 and y == 0)]
         lag = (max(others_ts) - mk[0]) if (mk and others_ts) else None
         last_us = max((t for _, _, _, t in sp), default=None)
@@ -487,7 +504,9 @@ class ChipBackend:
                 break
             time.sleep(0.001)
         out = [[(f, x, y) for f, x, y, _ in p] for p in self._pending]
-        self._pending = [[] for _ in self.cores]
+        for p_ in self._pending:
+            p_.clear()
+        self.timed_out = now - t0 > timeout_s
         return out
 
     def drain_all(self):
