@@ -23,7 +23,7 @@ for _p in ("QCFS", "QCFSActQ", "common", "Speck", "scripts"):
 FIELDS = ("name", "w", "theta", "v0", "stride", "pad", "in_hw", "out_hw", "pool_after", "bias")
 
 
-def export(ckpt, out, n=10, offset=0, completion_T=None, cal_n=250):
+def export(ckpt, out, n=10, offset=0, completion_T=None, cal_n=250, ref_n=100):
     from torchvision import datasets, transforms
     from deploy.layers import layers_from_checkpoint
     from deploy.reference import predict_logits, reference_logits
@@ -42,10 +42,12 @@ def export(ckpt, out, n=10, offset=0, completion_T=None, cal_n=250):
     idx = list(range(offset, offset + n))
     imgs = torch.stack([quantize_pixels(ds[i][0], k) for i in idx]).to(torch.uint8)
     labels = torch.tensor([ds[i][1] for i in idx])
-    preds = {T: [predict_logits(reference_logits(layers, imgs[j].long(), T, k)) for j in range(n)] for T in (2, 8)}
+    m = min(n, ref_n)                                   # reference predictions on the first ref_n images (a check of the export, not a result)
+    preds = {T: [predict_logits(reference_logits(layers, imgs[j].long(), T, k)) for j in range(m)] for T in (2, 8)}
     blob = dict(arch=arch, k=k, checkpoint=pathlib.Path(ckpt).name, test_indices=idx, images=imgs, labels=labels,
                 reference_predictions=preds,
-                layers=[{f: getattr(L, f) for f in FIELDS} for L in layers])
+                layers=[{f: (getattr(L, f).to(torch.int8) if f == "w" else getattr(L, f)) for f in FIELDS} for L in layers])
+    # the kernel is stored as int8 (Layer casts it back to long); an export of the full test set stays small
     torch.save(blob, out)
     print(f"{arch}: {len(layers)} layers, theta {[L.theta for L in layers]}, "
           f"max|b| {[int(L.bias.abs().max()) for L in layers]}, {n} images -> {out}; reference predictions {preds}")
@@ -70,5 +72,6 @@ if __name__ == "__main__":
                     help="normalize the hidden layers for completion at this horizon (needed on VGG-16, where the "
                          "deep layers' whole-window states leave int16); the exported network serves both schedules")
     ap.add_argument("--cal-n", type=int, default=250, help="calibration images from cal1000 for the normalization")
+    ap.add_argument("--ref-n", type=int, default=100, help="images with reference predictions stored (a check of the export)")
     a = ap.parse_args()
-    export(a.checkpoint, a.out, a.n, a.offset, a.completion_T, a.cal_n)
+    export(a.checkpoint, a.out, a.n, a.offset, a.completion_T, a.cal_n, a.ref_n)
