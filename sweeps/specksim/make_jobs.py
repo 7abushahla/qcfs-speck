@@ -61,7 +61,8 @@ def seconds(arch, L, schedule):
 
 def write_exports():
     JOBS.mkdir(exist_ok=True)
-    exp = HEADER.format(name="specksim-export", partition="cpu", cpus=8, mem="14G", time="06:00:00", root=ROOT) + "#SBATCH --array=0-9\n"
+    exp = HEADER.format(name="specksim-export", partition="cpu", cpus=8, mem="14G", time="06:00:00", root=ROOT)
+    exp = exp.replace("#SBATCH --no-requeue\n", "#SBATCH --no-requeue\n#SBATCH --array=0-9\n")   # directives before the first command
     exp = exp.replace("OMP_NUM_THREADS=1 MKL_NUM_THREADS=1", "OMP_NUM_THREADS=8 MKL_NUM_THREADS=8")
     exp += "CK=(" + " ".join(f"{a}:{L}:{SEEDS[a][L]}" for a in ("vgg16", "vgg9fc") for L in LS) + ")\n"
     exp += 'IFS=: read arch L seed <<< "${CK[$SLURM_ARRAY_TASK_ID]}"\n'
