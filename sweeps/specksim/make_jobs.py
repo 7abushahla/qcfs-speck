@@ -32,8 +32,11 @@ ONLY_MISSING = bool(__import__("os").environ.get("SPECKSIM_ONLY_MISSING"))   # s
 SMALL = bool(__import__("os").environ.get("SPECKSIM_SMALL"))   # the cpu partition (8 vCPUs, 15.5 GB): 2 VGG-16 or 7 VGG-9 processes
 if SMALL:
     PER_JOB = {"vgg16": 2, "vgg9fc": 7}
-JOB_PREFIX = "k" if SMALL else "j"
-PARTITION = "cpu" if SMALL else "hpc"
+POOL = bool(__import__("os").environ.get("SPECKSIM_POOL"))   # cpu partition, validate_pool.py: one build, forked workers
+WORKERS = {"vgg16": 6, "vgg9fc": 8}       # per 8-vCPU, 15.5 GB node: VGG-16 shares its 3.8 GB build, under 1 GB per worker
+ROUNDS = 2                                # shards per job = workers * rounds (about 3 h per job)
+JOB_PREFIX = "p" if POOL else ("k" if SMALL else "j")
+PARTITION = "cpu" if (SMALL or POOL) else "hpc"
 MAXQ = int(__import__("os").environ.get("SPECKSIM_MAXQ", 8))   # the hpc pool gave 8 nodes on 22 October
 # cells run elsewhere (the 4090 machine took VGG-9 at L = 2, 4, 8): SPECKSIM_EXCLUDE="vgg9fc:2,vgg9fc:4,vgg9fc:8"
 EXCLUDE = {tuple(x.split(":")) for x in __import__("os").environ.get("SPECKSIM_EXCLUDE", "").split(",") if x}
@@ -104,11 +107,32 @@ def main():
     (JOBS / "shards.txt").write_text("\n".join(f"{a} {L} {sc} {e} {st} {n} {int(t)}" for a, L, sc, e, st, n, t in shards) + "\n")
     # jobs of PER_JOB shards of one architecture on one hpc node, the longest shards first so that the tail is short
     jobs = []
-    for arch in ("vgg16", "vgg9fc"):
-        mine = sorted((r for r in shards if r[0] == arch), key=lambda r: -r[6])
-        per = PER_JOB[arch]
-        jobs += [mine[i:i + per] for i in range(0, len(mine), per)]
+    if POOL:
+        # one export and one schedule per job, so that the workers share one build
+        cells = sorted({(r[0], r[1], r[2]) for r in shards})
+        for arch, L, sc in cells:
+            mine = sorted((r for r in shards if (r[0], r[1], r[2]) == (arch, L, sc)), key=lambda r: r[4])
+            per = WORKERS[arch] * ROUNDS
+            jobs += [mine[i:i + per] for i in range(0, len(mine), per)]
+    else:
+        for arch in ("vgg16", "vgg9fc"):
+            mine = sorted((r for r in shards if r[0] == arch), key=lambda r: -r[6])
+            per = PER_JOB[arch]
+            jobs += [mine[i:i + per] for i in range(0, len(mine), per)]
     for j, group in enumerate(jobs):
+        if POOL:
+            arch, L, sc, e = group[0][0], group[0][1], group[0][2], group[0][3]
+            w = WORKERS[arch]
+            longest = sum(r[6] for r in group) / w
+            hours = min(48, max(2, math.ceil(1.6 * longest / 3600 + 0.5)))
+            body = HEADER.format(name=f"specksim-{j:03d}", partition="cpu", cpus=8, mem="0", time=f"{hours:02d}:00:00", root=ROOT)
+            body = body.replace("#SBATCH --no-requeue\n", "#SBATCH --no-requeue\n#SBATCH --exclusive\n")
+            body += "# shards: " + " ".join(f'"{e} {L} {st} {n} {sc} sim_test_{a}_L{L}_s{SEEDS[a][L]}_{sc}_T{L}_{st}-{st+n}"' for a, L, sc, e, st, n, t in group) + "\n"
+            body += "mkdir -p logs/specksim\n"
+            body += (SP + f" Speck/run/validate_pool.py {e} --T {L} --schedule {sc} --workers {w} --out-dir results/validate/campaign/sim --shards "
+                     + " ".join(f"{st}:{n}" for a, L, sc, e, st, n, t in group) + f" > logs/specksim/{JOB_PREFIX}{j:03d}.log 2>&1; echo \"exit $? {JOB_PREFIX}{j:03d}\"\n")
+            (JOBS / f"{JOB_PREFIX}{j:03d}.sh").write_text(body)
+            continue
         arch = group[0][0]
         per = PER_JOB[arch]
         longest = max(r[6] for r in group)
@@ -139,12 +163,12 @@ while :; do
   sleep 300
 done
 """
-    (JOBS / ("submit_small.sh" if SMALL else "submit_shards.sh")).write_text(sub)
+    (JOBS / ("submit_pool.sh" if POOL else ("submit_small.sh" if SMALL else "submit_shards.sh"))).write_text(sub)
     by = {}
     for a, L, sc, e, st, n, t in shards:
         by[a] = by.get(a, 0) + t
-    print(f"{len(shards)} shards in {len(jobs)} {'cpu-node' if SMALL else 'exclusive-node'} jobs; {total_cpu_s/3600:.0f} CPU-hours "
-          f"({', '.join(f'{a} {v/3600:.0f}' for a, v in by.items())}); at {MAXQ} nodes about {total_cpu_s/3600/(MAXQ*PER_JOB['vgg16']):.0f} h wall")
+    print(f"{len(shards)} shards in {len(jobs)} {'pool' if POOL else ('cpu-node' if SMALL else 'exclusive-node')} jobs; {total_cpu_s/3600:.0f} CPU-hours "
+          f"({', '.join(f'{a} {v/3600:.0f}' for a, v in by.items())}); at {MAXQ} nodes about {total_cpu_s/3600/(MAXQ*(WORKERS['vgg16'] if POOL else PER_JOB['vgg16'])):.0f} h wall")
 
 
 if __name__ == "__main__":

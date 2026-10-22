@@ -171,16 +171,24 @@ def vgg(path, Ts, n, schedules, round_bias=False, offset=0, out_dir=None):
     """offset > 0 or n < len(imgs): a shard over images [offset, offset + n) of the export, named with its range."""
     from run.export_layers import load_layers
     layers, imgs, labels, k, meta = load_layers(path)
+    for schedule in schedules:
+        runner = make_runner(layers, schedule, k, round_bias)
+        for T in Ts:
+            run_shard(path, layers, imgs, labels, k, meta, T, schedule, offset, n, out_dir, runner, round_bias)
+
+
+def run_shard(path, layers, imgs, labels, k, meta, T, schedule, offset, n, out_dir, runner, round_bias=False):
+    """One shard of the export's images under one schedule, written as sim_{tag}_{schedule}_T{T}[_{offset}-{end}].json;
+    the runner is reused across the shard's images (and, in validate_pool.py, across forked workers)."""
     tag = pathlib.Path(path).stem.replace("_layers", "")
     end = min(offset + n, len(imgs))
     shard = f"_{offset}-{end}" if (offset or end < len(imgs)) else ""
     out_root = pathlib.Path(out_dir) if out_dir else OUT
     n = end - offset
-    for schedule in schedules:
-        for T in Ts:
+    if True:
+        if True:
             rows, logs = [], []
             t0 = time.time()
-            runner = make_runner(layers, schedule, k, round_bias)
             for i in range(offset, end):
                 img = imgs[i]
                 res, out, r = run_case(f"{tag}_img{i}", layers, img, T, image_planes(img, k), schedule, k,
