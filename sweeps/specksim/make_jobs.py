@@ -36,6 +36,7 @@ POOL = bool(__import__("os").environ.get("SPECKSIM_POOL"))   # cpu partition, va
 WORKERS = {"vgg16": 6, "vgg9fc": 8}       # per 8-vCPU, 15.5 GB node: VGG-16 shares its 3.8 GB build, under 1 GB per worker
 ROUNDS = 2                                # shards per job = workers * rounds (about 3 h per job)
 JOB_PREFIX = "p" if POOL else ("k" if SMALL else "j")
+JOB_OFFSET = int(__import__("os").environ.get("SPECKSIM_JOB_OFFSET", 0))   # first job number, to add jobs beside a running set
 PARTITION = "cpu" if (SMALL or POOL) else "hpc"
 MAXQ = int(__import__("os").environ.get("SPECKSIM_MAXQ", 8))   # the hpc pool gave 8 nodes on 22 October
 # cells run elsewhere (the 4090 machine took VGG-9 at L = 2, 4, 8): SPECKSIM_EXCLUDE="vgg9fc:2,vgg9fc:4,vgg9fc:8"
@@ -125,6 +126,7 @@ def main():
             w = WORKERS[arch]
             longest = sum(r[6] for r in group) / w
             hours = min(48, max(2, math.ceil(1.6 * longest / 3600 + 0.5)))
+            j += JOB_OFFSET
             body = HEADER.format(name=f"specksim-{j:03d}", partition="cpu", cpus=8, mem="0", time=f"{hours:02d}:00:00", root=ROOT)
             body = body.replace("#SBATCH --no-requeue\n", "#SBATCH --no-requeue\n#SBATCH --exclusive\n")
             body += "# shards: " + " ".join(f'"{e} {L} {st} {n} {sc} sim_test_{a}_L{L}_s{SEEDS[a][L]}_{sc}_T{L}_{st}-{st+n}"' for a, L, sc, e, st, n, t in group) + "\n"
