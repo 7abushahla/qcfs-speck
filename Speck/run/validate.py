@@ -159,16 +159,20 @@ def ladder():
 
 # ---------------------------------------------------------------- rung c: a trained network
 
-def vgg(path, Ts, n, schedules, round_bias=False):
+def vgg(path, Ts, n, schedules, round_bias=False, offset=0, out_dir=None):
+    """offset > 0 or n < len(imgs): a shard over images [offset, offset + n) of the export, named with its range."""
     from run.export_layers import load_layers
     layers, imgs, labels, k, meta = load_layers(path)
     tag = pathlib.Path(path).stem.replace("_layers", "")
-    n = min(n, len(imgs))
+    end = min(offset + n, len(imgs))
+    shard = f"_{offset}-{end}" if (offset or end < len(imgs)) else ""
+    out_root = pathlib.Path(out_dir) if out_dir else OUT
+    n = end - offset
     for schedule in schedules:
         for T in Ts:
             rows, logs = [], []
             t0 = time.time()
-            for i in range(n):
+            for i in range(offset, end):
                 img = imgs[i]
                 res, out, r = run_case(f"{tag}_img{i}", layers, img, T, image_planes(img, k), schedule, k,
                                        round_bias)
@@ -226,8 +230,8 @@ def vgg(path, Ts, n, schedules, round_bias=False):
                             "saturated_neuron_steps", "extra_tests_model_mismatch"):
                     agg["step_level_" + key] = sum(x["step_level"][key] for x in rows)
             doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(path).name, meta=dict(
-                arch=meta["arch"], checkpoint=meta["checkpoint"], test_indices=meta["test_indices"][:n]),
-                schedule=schedule, T=T, k=k, round_bias_legacy=round_bias, summary=agg,
+                arch=meta["arch"], checkpoint=meta["checkpoint"], test_indices=meta["test_indices"][offset:end]),
+                schedule=schedule, T=T, k=k, round_bias_legacy=round_bias, offset=offset, end=end, summary=agg,
                 cores=[dict(layer=c.layer.name, cin=c.cin, cout=c.cout, nin=c.nin, nout=c.nout, k=c.k, pad=c.pad,
                             in_hw=c.in_hw, out_hw=c.out_hw, pool_after=c.pool_after, theta=c.theta,
                             lattice_events=len(c.lattice), bias_mode=c.plan.mode, bias_frames=c.plan.frames,
@@ -236,8 +240,8 @@ def vgg(path, Ts, n, schedules, round_bias=False):
                             bias_max_rounding=int(np.abs(c.plan.delivered - c.layer.bias.numpy()).max()))
                        for c in cores],
                 images=rows, phase_log_keys=keys, phase_logs=logs)
-            OUT.mkdir(parents=True, exist_ok=True)
-            p = OUT / f"sim_{tag}_{schedule}_T{T}.json"
+            out_root.mkdir(parents=True, exist_ok=True)
+            p = out_root / f"sim_{tag}_{schedule}_T{T}{shard}.json"
             p.write_text(json.dumps(doc))
             print(f"SUMMARY {schedule} T={T}: {agg} -> {p}")
 
@@ -304,6 +308,9 @@ if __name__ == "__main__":
     ap.add_argument("--T", type=int, nargs="+", default=[2, 8])
     ap.add_argument("--n", type=int, default=10)
     ap.add_argument("--schedules", nargs="+", default=["step"])
+    ap.add_argument("--offset", type=int, default=0, help="vgg: first image of the shard")
+    ap.add_argument("--out-dir", default=None, help="vgg: directory for the sim_*.json (default results/validate)")
+    ap.add_argument("--skip-existing", action="store_true", help="vgg: do nothing if the shard's files exist")
     ap.add_argument("--round-bias", action="store_true",
                     help="LEGACY checkpoints only (trained before the bias was quantized to the frame count): round the "
                          "frame-shared bias to a multiple of its frame count instead of refusing it")
@@ -313,4 +320,12 @@ if __name__ == "__main__":
     elif a.what == "accuracy":
         accuracy(a.export, a.T, a.n, a.round_bias)
     else:
-        vgg(a.export, a.T, a.n, a.schedules, a.round_bias)
+        if a.skip_existing:
+            from run.export_layers import load_layers as _ll
+            tag_ = pathlib.Path(a.export).stem.replace("_layers", "")
+            n_img = len(torch.load(a.export, map_location="cpu", weights_only=False)["labels"])
+            end_ = min(a.offset + a.n, n_img); sh_ = f"_{a.offset}-{end_}" if (a.offset or end_ < n_img) else ""
+            root_ = pathlib.Path(a.out_dir) if a.out_dir else OUT
+            if all((root_ / f"sim_{tag_}_{s_}_T{T_}{sh_}.json").exists() for s_ in a.schedules for T_ in a.T):
+                print("exists, skipping"); sys.exit(0)
+        vgg(a.export, a.T, a.n, a.schedules, a.round_bias, a.offset, a.out_dir)
