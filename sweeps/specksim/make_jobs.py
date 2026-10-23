@@ -11,10 +11,22 @@ shard; a job holds 8 shards side by side (OMP_NUM_THREADS=1, Specksim is one pro
 """
 import math
 import pathlib
+import re
 
 HERE = pathlib.Path(__file__).resolve().parent
 JOBS = HERE / "jobs"
-SEEDS = {"vgg16": {2: 44, 4: 42, 8: 44, 16: 42, 32: 44}, "vgg9fc": {2: 42, 4: 44, 8: 43, 16: 44, 32: 43}}
+SEEDS = {"vgg16": {2: 44, 4: 42, 8: 44, 16: 42, 32: 44}, "vgg9fc": {2: 42, 4: 44, 8: 43, 16: 44, 32: 43}}   # median validation
+# SPECKSIM_SEEDS="all": every stage-2 seed (42, 43, 44), for mean and standard deviation like the other tables
+ALL_SEEDS = __import__("os").environ.get("SPECKSIM_SEEDS") == "all"
+FAST = bool(__import__("os").environ.get("SPECKSIM_FAST"))   # validate_pool.py --fast (post-hoc check, full re-run on a mismatch)
+
+
+def _seed(exp_file):
+    return int(re.search(r"_s(\d+)\.pt$", exp_file).group(1))
+
+
+def seeds_of(arch, L):
+    return [42, 43, 44] if ALL_SEEDS else [SEEDS[arch][L]]
 LS = (2, 4, 8, 16, 32)
 SCHEDULES = ("step", "completion", "native")
 N_TEST = 10000
@@ -79,7 +91,9 @@ def write_exports():
     exp = HEADER.format(name="specksim-export", partition="cpu", cpus=8, mem="14G", time="06:00:00", root=ROOT)
     exp = exp.replace("#SBATCH --no-requeue\n", "#SBATCH --no-requeue\n#SBATCH --array=0-9\n")   # directives before the first command
     exp = exp.replace("OMP_NUM_THREADS=1 MKL_NUM_THREADS=1", "OMP_NUM_THREADS=8 MKL_NUM_THREADS=8")
-    exp += "CK=(" + " ".join(f"{a}:{L}:{SEEDS[a][L]}" for a in ("vgg16", "vgg9fc") for L in LS) + ")\n"
+    cks = [f"{a}:{L}:{sd}" for a in ("vgg16", "vgg9fc") for L in LS for sd in seeds_of(a, L)]
+    exp = exp.replace("#SBATCH --array=0-9", f"#SBATCH --array=0-{len(cks) - 1}")
+    exp += "CK=(" + " ".join(cks) + ")\n"
     exp += 'IFS=: read arch L seed <<< "${CK[$SLURM_ARRAY_TASK_ID]}"\n'
     exp += ('out=results/validate/campaign/test_${arch}_L${L}_s${seed}.pt\n[ -f "$out" ] && { echo "exists: $out"; exit 0; }\n'
             f'{TP} Speck/run/export_layers.py results/stage2/${{arch}}_speck_if_L${{L}}_k5_s${{seed}}_qat_bnref.pth "$out" '
@@ -94,25 +108,26 @@ def main():
         for L in LS:
             if (arch, str(L)) in EXCLUDE:
                 continue
-            exp_file = f"results/validate/campaign/test_{arch}_L{L}_s{SEEDS[arch][L]}.pt"
-            for schedule in SCHEDULES:
-                s = seconds(arch, L, schedule)
-                size = max(10, min(1000, int(TARGET_S / s) // 10 * 10))
-                for start in range(0, N_TEST, size):
-                    n = min(size, N_TEST - start)
-                    done = pathlib.Path(ROOT, "results/validate/campaign/sim", f"sim_test_{arch}_L{L}_s{SEEDS[arch][L]}_{schedule}_T{L}_{start}-{start+n}.json")
-                    if ONLY_MISSING and done.exists():
-                        continue
-                    shards.append((arch, L, schedule, exp_file, start, n, s * n))
-                    total_cpu_s += s * n
+            for seed in seeds_of(arch, L):
+                exp_file = f"results/validate/campaign/test_{arch}_L{L}_s{seed}.pt"
+                for schedule in SCHEDULES:
+                    s = seconds(arch, L, schedule) / (3.0 if FAST else 1.0)
+                    size = max(10, min(1000, int(TARGET_S / s) // 10 * 10))
+                    for start in range(0, N_TEST, size):
+                        n = min(size, N_TEST - start)
+                        done = pathlib.Path(ROOT, "results/validate/campaign/sim", f"sim_test_{arch}_L{L}_s{seed}_{schedule}_T{L}_{start}-{start+n}.json")
+                        if ONLY_MISSING and done.exists():
+                            continue
+                        shards.append((arch, L, schedule, exp_file, start, n, s * n))
+                        total_cpu_s += s * n
     (JOBS / "shards.txt").write_text("\n".join(f"{a} {L} {sc} {e} {st} {n} {int(t)}" for a, L, sc, e, st, n, t in shards) + "\n")
     # jobs of PER_JOB shards of one architecture on one hpc node, the longest shards first so that the tail is short
     jobs = []
     if POOL:
         # one export and one schedule per job, so that the workers share one build
-        cells = sorted({(r[0], r[1], r[2]) for r in shards})
-        for arch, L, sc in cells:
-            mine = sorted((r for r in shards if (r[0], r[1], r[2]) == (arch, L, sc)), key=lambda r: r[4])
+        cells = sorted({(r[0], r[1], r[2], r[3]) for r in shards})      # one export (network, L, seed) and schedule per job
+        for arch, L, sc, e in cells:
+            mine = sorted((r for r in shards if (r[0], r[1], r[2], r[3]) == (arch, L, sc, e)), key=lambda r: r[4])
             per = WORKERS[arch] * ROUNDS
             jobs += [mine[i:i + per] for i in range(0, len(mine), per)]
     else:
@@ -129,10 +144,10 @@ def main():
             j += JOB_OFFSET
             body = HEADER.format(name=f"specksim-{j:03d}", partition="cpu", cpus=8, mem="0", time=f"{hours:02d}:00:00", root=ROOT)
             body = body.replace("#SBATCH --no-requeue\n", "#SBATCH --no-requeue\n#SBATCH --exclusive\n")
-            body += "# shards: " + " ".join(f'"{e} {L} {st} {n} {sc} sim_test_{a}_L{L}_s{SEEDS[a][L]}_{sc}_T{L}_{st}-{st+n}"' for a, L, sc, e, st, n, t in group) + "\n"
+            body += "# shards: " + " ".join(f'"{e} {L} {st} {n} {sc} sim_test_{a}_L{L}_s{_seed(e)}_{sc}_T{L}_{st}-{st+n}"' for a, L, sc, e, st, n, t in group) + "\n"
             body += "mkdir -p logs/specksim\n"
             body += (SP + f" Speck/run/validate_pool.py {e} --T {L} --schedule {sc} --workers {w} --out-dir results/validate/campaign/sim --shards "
-                     + " ".join(f"{st}:{n}" for a, L, sc, e, st, n, t in group) + f" > logs/specksim/{JOB_PREFIX}{j:03d}.log 2>&1; echo \"exit $? {JOB_PREFIX}{j:03d}\"\n")
+                     + " ".join(f"{st}:{n}" for a, L, sc, e, st, n, t in group) + (" --fast" if FAST else "") + f" > logs/specksim/{JOB_PREFIX}{j:03d}.log 2>&1; echo \"exit $? {JOB_PREFIX}{j:03d}\"\n")
             (JOBS / f"{JOB_PREFIX}{j:03d}.sh").write_text(body)
             continue
         arch = group[0][0]
@@ -142,7 +157,7 @@ def main():
         body = HEADER.format(name=f"specksim-{j:03d}", partition=PARTITION, cpus=(per if not SMALL else (8 if arch == "vgg16" else 7)), mem="0", time=f"{hours:02d}:00:00", root=ROOT)
         body = body.replace("#SBATCH --no-requeue\n", "#SBATCH --no-requeue\n#SBATCH --exclusive\n")
         body += "run() { " + SP + ' Speck/run/validate.py vgg "$1" --T "$2" --n "$4" --offset "$3" --schedules "$5" --out-dir results/validate/campaign/sim --skip-existing > "logs/specksim/$6.log" 2>&1; echo "exit $? $6"; }\nexport -f run; mkdir -p logs/specksim\n'
-        body += "printf '%s\\n' " + " ".join(f'"{e} {L} {st} {n} {sc} sim_test_{a}_L{L}_s{SEEDS[a][L]}_{sc}_T{L}_{st}-{st+n}"' for a, L, sc, e, st, n, t in group)
+        body += "printf '%s\\n' " + " ".join(f'"{e} {L} {st} {n} {sc} sim_test_{a}_L{L}_s{_seed(e)}_{sc}_T{L}_{st}-{st+n}"' for a, L, sc, e, st, n, t in group)
         body += f' | xargs -P {per} -L 1 bash -c \'run $0 $1 $2 $3 $4 $5\'\n'
         (JOBS / f"{JOB_PREFIX}{j:03d}.sh").write_text(body)
     sub = """#!/bin/bash
