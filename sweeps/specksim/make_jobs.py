@@ -46,8 +46,8 @@ if SMALL:
     PER_JOB = {"vgg16": 2, "vgg9fc": 7}
 POOL = bool(__import__("os").environ.get("SPECKSIM_POOL"))   # cpu partition, validate_pool.py: one build, forked workers
 WORKERS = {"vgg16": 6, "vgg9fc": 8}       # per 8-vCPU, 15.5 GB node: VGG-16 shares its 3.8 GB build, under 1 GB per worker
-ROUNDS = 2                                # shards per job = workers * rounds (about 3 h per job)
-JOB_PREFIX = "p" if POOL else ("k" if SMALL else "j")
+ROUNDS = 6 if FAST else 2                 # shards per job = workers * rounds (the fast driver: about 2 h per job)
+JOB_PREFIX = ("f" if FAST else "p") if POOL else ("k" if SMALL else "j")
 JOB_OFFSET = int(__import__("os").environ.get("SPECKSIM_JOB_OFFSET", 0))   # first job number, to add jobs beside a running set
 PARTITION = "cpu" if (SMALL or POOL) else "hpc"
 MAXQ = int(__import__("os").environ.get("SPECKSIM_MAXQ", 8))   # the hpc pool gave 8 nodes on 22 October
@@ -111,7 +111,7 @@ def main():
             for seed in seeds_of(arch, L):
                 exp_file = f"results/validate/campaign/test_{arch}_L{L}_s{seed}.pt"
                 for schedule in SCHEDULES:
-                    s = seconds(arch, L, schedule) / (3.0 if FAST else 1.0)
+                    s = seconds(arch, L, schedule)          # the boundaries of the full driver's shards, so finished files are kept
                     size = max(10, min(1000, int(TARGET_S / s) // 10 * 10))
                     for start in range(0, N_TEST, size):
                         n = min(size, N_TEST - start)
@@ -173,7 +173,7 @@ while :; do
   for f in sweeps/specksim/jobs/""" + JOB_PREFIX + """*.sh; do
     name=$(basename ${f%.sh}); job_done "$f" && continue; left=$((left+1))
     [ $(squeue -u $USER -h -n specksim-$name | wc -l) -gt 0 ] && continue
-    while [ $(squeue -u $USER -h -o %j | grep -c '^specksim-""" + JOB_PREFIX + """') -ge $MAXQ ]; do sleep 60; done
+    while [ $(squeue -u $USER -h | wc -l) -ge $MAXQ ]; do sleep 60; done      # every job of the account counts (30-job limit)
     sbatch --job-name=specksim-$name "$f" | tee -a logs/specksim_submitted.txt
   done
   [ $left -eq 0 ] && { echo "all shards done $(date)"; break; }
