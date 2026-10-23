@@ -1,0 +1,56 @@
+"""Aggregate the Specksim campaign's shard files into one row per (network, L, schedule) for Table VI.
+
+  python scripts/aggregate_specksim.py results/validate/campaign/sim [more dirs] [--json out.json]
+
+A cell is complete when its shards cover test images 0..9999 exactly once. Per cell: images, accuracy against the label,
+decisions that differ from the schedule's reference (per-step control and event-triggered execution: the timestep SNN,
+reference_prediction_delivered_bias; completion: ANN_q, completion_vs_represented.prediction_represented), whether every
+image was exact against the run's own neuron-level reference, and the neuron-steps compared.
+"""
+import collections
+import glob
+import json
+import re
+import sys
+
+N_TEST = 10000
+PAT = re.compile(r"sim_test_(vgg\w+?)_L(\d+)_s(\d+)_(step|completion|native)_T(\d+)_(\d+)-(\d+)\.json$")
+
+
+def main(argv):
+    dirs = [a for a in argv if not a.startswith("--")]
+    out_json = argv[argv.index("--json") + 1] if "--json" in argv else None
+    dirs = [d for d in dirs if d != out_json]
+    seen, files = {}, []
+    for d in dirs:
+        for f in sorted(glob.glob(f"{d}/sim_test_*.json")):
+            m = PAT.search(f)
+            if m and m.group(0) not in seen:
+                seen[m.group(0)] = f
+                files.append((m, f))
+    cells = collections.defaultdict(lambda: dict(images=0, correct=0, differ=0, exact=True, neuron_steps=0, covered=set(), seed=None))
+    for m, f in files:
+        arch, L, seed, sched = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
+        d = json.load(open(f)); c = cells[(arch, L, sched)]; c["seed"] = seed
+        c["exact"] &= bool(d["summary"]["all_exact"]); c["neuron_steps"] += int(d["summary"]["neuron_steps_compared"])
+        for idx, row in zip(d["meta"]["test_indices"], d["images"]):
+            if idx in c["covered"]:
+                continue
+            c["covered"].add(idx); c["images"] += 1
+            c["correct"] += int(row["prediction"] == row["label"])
+            ref = row["completion_vs_represented"]["prediction_represented"] if sched == "completion" else row["reference_prediction_delivered_bias"]
+            c["differ"] += int(row["prediction"] != ref)
+    rows = []
+    for (arch, L, sched), c in sorted(cells.items()):
+        complete = c["covered"] == set(range(N_TEST))
+        rows.append(dict(arch=arch, L=L, schedule=sched, seed=c["seed"], images=c["images"], complete=complete,
+                         accuracy=round(100 * c["correct"] / max(c["images"], 1), 2), differ=c["differ"],
+                         all_exact=c["exact"], neuron_steps=c["neuron_steps"]))
+        print(f"{arch:7s} L{L:<3d}{sched:11s} images {c['images']:5d} {'complete' if complete else 'partial '} "
+              f"acc {rows[-1]['accuracy']:6.2f} differ {c['differ']:4d} exact {c['exact']} neuron-steps {c['neuron_steps']:.3e}")
+    if out_json:
+        json.dump(rows, open(out_json, "w"), indent=1)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
