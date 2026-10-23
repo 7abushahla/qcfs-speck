@@ -32,7 +32,11 @@ def main(argv):
     for m, f in files:
         arch, L, seed, sched = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
         d = json.load(open(f)); c = cells[(arch, L, sched)]; c["seed"] = seed
-        c["exact"] &= bool(d["summary"]["all_exact"]); c["neuron_steps"] += int(d["summary"]["neuron_steps_compared"])
+        ae = d["summary"]["all_exact"]
+        if ae is not None:
+            c["exact"] &= bool(ae)
+            c["checked"] = c.get("checked", 0) + int(d["summary"].get("images_checked", len(d["images"])))
+        c["neuron_steps"] += int(d["summary"]["neuron_steps_compared"]) if ae is not None else 0
         for idx, row in zip(d["meta"]["test_indices"], d["images"]):
             if idx in c["covered"]:
                 continue
@@ -45,9 +49,9 @@ def main(argv):
         complete = c["covered"] == set(range(N_TEST))
         rows.append(dict(arch=arch, L=L, schedule=sched, seed=c["seed"], images=c["images"], complete=complete,
                          accuracy=round(100 * c["correct"] / max(c["images"], 1), 2), differ=c["differ"],
-                         all_exact=c["exact"], neuron_steps=c["neuron_steps"]))
+                         all_exact=c["exact"], images_checked=c.get("checked", 0), neuron_steps=c["neuron_steps"]))
         print(f"{arch:7s} L{L:<3d}{sched:11s} images {c['images']:5d} {'complete' if complete else 'partial '} "
-              f"acc {rows[-1]['accuracy']:6.2f} differ {c['differ']:4d} exact {c['exact']} neuron-steps {c['neuron_steps']:.3e}")
+              f"acc {rows[-1]['accuracy']:6.2f} differ {c['differ']:4d} exact {c['exact']} (checked {c.get('checked', 0)}) neuron-steps {c['neuron_steps']:.3e}")
     if out_json:
         json.dump(rows, open(out_json, "w"), indent=1)
 

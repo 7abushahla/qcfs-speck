@@ -31,6 +31,7 @@ def main():
     ap.add_argument("--shards", nargs="+", required=True, help="offset:n per shard")
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--round-bias", action="store_true")
+    ap.add_argument("--fast", action="store_true", help="no per-event shadow; post-hoc check, mismatching images re-run in full")
     a = ap.parse_args()
     from run.export_layers import load_layers
     layers, imgs, labels, k, meta = load_layers(a.export)
@@ -49,7 +50,7 @@ def main():
     if not todo:
         return 0
     t0 = time.time()
-    runner = make_runner(layers, a.schedule, k, a.round_bias)
+    runner = make_runner(layers, a.schedule, k, a.round_bias, fast=a.fast)
     print(f"runner built in {time.time() - t0:.0f} s", flush=True)
     nw = min(a.workers, len(todo))
     pids = {}

@@ -24,6 +24,7 @@ import sys
 import time
 
 import numpy as np
+import samna
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from specksim_chip import CEIL, ChipRuleLayer  # noqa: E402
@@ -47,8 +48,45 @@ class _Core(ChipRuleLayer):
         self.k, self.pad = self.W.shape[2], padding
         self.marker, self.mark_ch = marker, mark_ch
         self.sentinel_markers = 0
+        self._cache = {}
+
+    def _spike(self, item):
+        """The samna Spike of one input (channel, x, y), built once per core (Spike(feature, y, x, timestamp 0), as
+        sinabs' xytp_to_specksim_spikes builds it from the record array with t = 0)."""
+        sp = self._cache.get(item)
+        if sp is None:
+            c, x, y = item
+            sp = self._cache[item] = samna.specksim.events.Spike(int(c), int(y), int(x), 0)
+        return sp
 
     def _run(self, items, timeout=1800.0):
+        """Write the events, poll until the marker at (0, 0) has fired, drain, return the outputs as (f, x, y). The
+        conversion of sinabs' xytp_to_specksim_spikes / specksim_spikes_to_xytp, without their per-event record
+        arrays (identical outputs, tests/test_specksim_fast_conversion.py)."""
+        net = self.sim
+        spikes = [self._spike(it) for it in items]
+        net.network.start()
+        net.members[0].write(spikes)
+        got, t0, seen = [], time.perf_counter(), False
+        while True:
+            ev = net.members[-1].get_events()
+            got.extend(ev)
+            if not seen:
+                seen = any(e.feature == self.marker and e.x == 0 and e.y == 0 for e in ev) if ev else False
+                if seen:
+                    quiet = 0
+                elif time.perf_counter() - t0 > timeout:
+                    net.network.stop()
+                    raise RuntimeError(f"no marker spike within {timeout} s ({len(items)} events)")
+            else:
+                quiet = quiet + 1 if not ev else 0
+                if quiet >= 3:
+                    break
+            time.sleep(0.0002)
+        net.network.stop()
+        return [(int(e.feature), int(e.x), int(e.y)) for e in got]
+
+    def _run_original(self, items, timeout=1800.0):
         # the marker always arrives in Specksim (it is deterministic); the timeout only guards a hang. Under a full node
         # (22 processes) a 40k-event phase of VGG-16 can take minutes, which the former 60 s turned into failures.
         """Write the events, poll until the marker at (0, 0) has fired, drain, return the outputs as (f, x, y)."""
