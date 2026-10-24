@@ -1,0 +1,74 @@
+"""Rows of the manuscript's cost table (tab:cost) and its breakdown figure from Speck/run/cost_bench.py results.
+
+Per (schedule, T): the chip's time, power and dynamic energy per inference (held pass, mean +- sd over the runs),
+the kit's end-to-end time (free pass) and the host share, synaptic operations and energy per operation, exactness.
+  python3 scripts/aggregate_cost.py results/cost/bench [--latex] [--json out.json]
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+
+ORDER = {"native": 0, "step": 1, "completion": 2}
+NAME = {"native": "Event-triggered", "step": "Per-step control", "completion": "Completion"}
+
+
+def pm(d, scale=1.0, nd=1):
+    return "--" if d is None else f"{scale * d['mean']:.{nd}f} +- {scale * d['sd']:.{nd}f}"
+
+
+def pm_tex(d, scale=1.0, nd=1):
+    return r"\tb" if d is None else f"${scale * d['mean']:.{nd}f}\\pm{scale * d['sd']:.{nd}f}$"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("folder")
+    ap.add_argument("--latex", action="store_true")
+    ap.add_argument("--json", default=None)
+    a = ap.parse_args()
+    rows = []
+    for f in sorted(glob.glob(os.path.join(a.folder, "bench_*.json"))):
+        d = json.load(open(f))
+        m = re.search(r"bench_test_(\w+?)_L(\d+)_s(\d+)_(\w+?)_T(\d+)_img(\d+)_n(\d+)", os.path.basename(f))
+        if not m:
+            continue
+        arch, L, seed, sch, T, img, n = m.groups()
+        h = d["passes"].get("held", {}).get("summary")
+        fr = d["passes"].get("free", {}).get("summary")
+        row = dict(file=os.path.basename(f), arch=arch, L=int(L), seed=int(seed), schedule=sch, T=int(T), image=int(img),
+                   runs=d["runs"], idle_mW=d["idle_mW"],
+                   chip_ms=h and h["chip_ms"], chip_data_ms=h and h.get("chip_data_ms"), chip_check_ms=h and h.get("chip_check_ms"),
+                   fill_ms=h and h.get("fill_ms"), power_mW=h and h["power_mW"], energy_dyn_uJ=h and h["energy_dyn_uJ"],
+                   sops=(h or fr or {}).get("sops"), min_slack_ms=h and h.get("min_slack_ms"), chip_ms_by_core=h and h.get("chip_ms_by_core"),
+                   e2e_ms=fr and fr["e2e_ms"], write_ms=fr and fr.get("write_ms"), readout_ms=(fr or h or {}).get("readout_ms"),
+                   exact_held=h and f"{h['runs_exact']}/{h['runs']}", exact_free=fr and f"{fr['runs_exact']}/{fr['runs']}",
+                   match_held=h and f"{h['runs_matching_reference']}/{h['runs']}", match_free=fr and f"{fr['runs_matching_reference']}/{fr['runs']}")
+        if row["chip_ms"] and row["e2e_ms"]:
+            row["host_ms"] = row["e2e_ms"]["mean"] - row["chip_ms"]["mean"]
+        if row["energy_dyn_uJ"] and row["sops"]:
+            row["nJ_per_sop"] = 1e3 * row["energy_dyn_uJ"]["mean"] / row["sops"]["mean"]
+        rows.append(row)
+    rows.sort(key=lambda r: (r["arch"], ORDER.get(r["schedule"], 9), r["L"]))
+    print(f"{'arch':7s} {'schedule':11s} {'L':>3s} {'chip ms':>16s} {'P mW':>14s} {'E_dyn uJ':>18s} {'SOPs M':>8s} {'nJ/SOP':>7s} {'e2e ms':>18s} {'host ms':>8s} {'exact':>12s}")
+    for r in rows:
+        print(f"{r['arch']:7s} {r['schedule']:11s} {r['L']:3d} {pm(r['chip_ms']):>16s} {pm(r['power_mW'], 1, 2):>14s} {pm(r['energy_dyn_uJ']):>18s} "
+              f"{(r['sops']['mean'] / 1e6 if r['sops'] else float('nan')):8.2f} {(r.get('nJ_per_sop') or float('nan')):7.2f} {pm(r['e2e_ms']):>18s} "
+              f"{(r.get('host_ms') or float('nan')):8.1f} {str(r['exact_held']) + '/' + str(r['exact_free']):>12s}")
+    if a.latex:
+        print("\n% tab:cost rows: schedule & L & chip time (ms) & power (mW) & dynamic energy (uJ)")
+        cur = None
+        for r in rows:
+            label = NAME.get(r["schedule"], r["schedule"]) if r["schedule"] != cur else ""
+            cur = r["schedule"]
+            print(f"{label} & {r['L']} & {pm_tex(r['chip_ms'])} & {pm_tex(r['power_mW'], 1, 2)} & {pm_tex(r['energy_dyn_uJ'], 1, 0)} \\\\")
+    if a.json:
+        json.dump(rows, open(a.json, "w"), indent=1)
+        print("->", a.json)
+
+
+if __name__ == "__main__":
+    main()

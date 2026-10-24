@@ -1,25 +1,31 @@
-"""Steady-state cost on the Speck2f kit: one test image run N times per schedule, mean and standard deviation over the runs.
+"""Cost of the execution schedules on the Speck2f kit: the chip's time, power and energy per inference on the chip's
+own clock, and the kit's end-to-end time, for the manuscript's cost table (tab:cost) and its breakdown figure.
 
-The manuscript's cost table (tab:cost) reports, per schedule and L, the latency, power and dynamic energy of one
-inference averaged over repeated runs of the same input. Each schedule runs on the driver validated for it:
-  event-triggered  run_native_free: barrier-free, the chip routing spikes between cores, events in and outputs out
-  per-step         the pipelined per-step driver (host routing, attribution by chip stamp)
-  completion       the batched completion driver (host routing)
-with the configuration-download reset (--reset config) before every run, as chip_run.
+One row = (export, T, schedule). Run one test image N times in two passes and report the mean and standard deviation:
 
-Per run (host clock, time.perf_counter):
-  latency  = first input event issued -> output read done; the per-image reset before it is excluded and recorded
-             apart; for event-triggered the output-silence wait that ends the image is excluded (the last output spike's
-             arrival plus the readout ends the interval)
-  power    = mean over the power samples inside that interval, summed over the five rails (per rail kept)
-  energy   = (power - idle power) x latency, the protocol's dynamic energy (eq. energy)
-Idle power: an idle window on the configured chip before the runs. Power samples are placed on the host clock by
-their device timestamps (PowerLog) and assigned to a run by that time. The monitor reads the chip's five rails only
-(I/O, RAM, logic, pixel digital, pixel analog; SynSense dev-kit manual, Table 7), not the kit's FPGA; its offset is
-about +-50 uW per rail, which the idle subtraction removes from the dynamic energy; at most 100 Hz. Every run is checked afterwards against its reference (step: the timestep SNN, completion: ANN_q,
-event-triggered: the in-order event reference), off the clock and outside the power window.
-  Speck/.venv/bin/python Speck/run/cost_bench.py results/validate/campaign/test_vgg9fc_L8_s43.pt --T 8 \
-      --schedule step --runs 100 [--image 0] [--idle-s 5] [--rate 99] [--out-dir results/cost/bench]
+  held   every phase's events are held by the kit's sequencer and released at a stamp R of the chip's stopwatch
+         (ChipBackend hold_us), so the chip receives the phase whole, at its own pace, after the host's USB write has
+         landed. Chip time of a phase = its marker's stamp - R. Per-step control: T_data = the data phases, T_check =
+         the frame phases; completion: its data and check phases; event-triggered: the whole image in one release,
+         chip time = last output spike's stamp - R (first spike - R = the pipeline's fill). This is the inference time
+         after the input is in, as reported in the table.
+         Power: the kit's monitor samples the chip's five rails (I/O, RAM, logic, pixel digital, pixel analog; dev-kit
+         manual Table 7, at most 100 Hz, +-50 uW per rail) with stopwatch stamps, the same clock as the spikes. Dynamic
+         energy of a run = sum over its samples of (p - p_idle) x period, over the run's span plus a tail (the chip is
+         idle while the sequencer holds, and a tail catches the monitor's filtered response); the reported power is
+         p_idle + E_dyn / T_chip, the mean over the chip's active time. p_idle: a window on the configured chip before
+         the runs.
+  free   the same computation with no holds, events released on arrival (chip_run's execution): the kit's end-to-end
+         time per image on the host clock, from the first write to the output read; host time = end-to-end - chip.
+
+Every run of both passes is checked against its reference afterwards, off the clock (per-step: the timestep SNN,
+completion: ANN_q, event-triggered: the in-order event reference). Synaptic operations per run are counted from the
+input events and the spikes routed into each core (events x mean taps x output features; the bias and check frames,
+under 1 % of the events, are not counted).
+
+  Speck/.venv/bin/python Speck/run/cost_bench.py results/validate/campaign/test_vgg9fc_L8_s43.pt --T 8 \\
+      --schedule step --runs 100 [--image 0] [--passes held free] [--hold-ms 60] [--idle-s 5] [--rate 99] \\
+      [--out-dir results/cost/bench]
 """
 from __future__ import annotations
 
@@ -46,10 +52,8 @@ RAILS = ["io", "ram", "logic", "pixel_digital", "pixel_analog"]
 
 
 class PowerLog:
-    """The kit's power monitor in a polling thread. Every sample carries a device timestamp (the stopwatch, us; steps of
-    exactly one period, continuous across the configuration reset, verified 24 October). A sample's host time is its
-    device time plus the host-device offset, taken as the smallest arrival delay seen within +-10 s (the transport only
-    delays, and the driver can hold the interpreter for seconds, so arrival times alone misplace samples)."""
+    """The kit's power monitor in a polling thread; every sample keeps its stopwatch stamp (us) and its arrival time.
+    Also the backend's clock: latest() gives the newest stamp and when it arrived."""
 
     def __init__(self, dk, rate):
         self.pm = dk.get_power_monitor()
@@ -59,7 +63,8 @@ class PowerLog:
         self.graph.start()
         time.sleep(0.3)
         self.sink.get_events()
-        self.arr, self.ts, self.ch, self.v = [], [], [], []
+        self.ts, self.ch, self.v, self.arr = [], [], [], []
+        self._latest = None
         self._stop = False
         self._lock = threading.Lock()
         self.rate = float(self.pm.start_auto_power_measurement(float(rate)))   # the kit discretizes the request
@@ -73,48 +78,83 @@ class PowerLog:
             if ev:
                 with self._lock:
                     for e in ev:
-                        self.arr.append(now)
-                        self.ts.append(e.timestamp * 1e-6)
+                        self.ts.append(e.timestamp)
                         self.ch.append(e.channel)
                         self.v.append(e.value)
+                        self.arr.append(now)
+                    self._latest = (max(e.timestamp for e in ev), now)
             time.sleep(0.002)
 
-    def _host_times(self):
+    def latest(self):
         with self._lock:
-            arr, ts, ch, v = (np.asarray(x, dtype=float) for x in (self.arr, self.ts, self.ch, self.v))
-        if ts.size == 0:
-            return ts, ch, v
-        off = arr - ts
-        o = np.empty_like(off)                                     # smallest delay within +-10 s of each sample
-        order = np.argsort(ts)
-        ts_s, off_s = ts[order], off[order]
-        lo = np.searchsorted(ts_s, ts_s - 10.0)
-        hi = np.searchsorted(ts_s, ts_s + 10.0)
-        for j in range(ts_s.size):
-            o[order[j]] = off_s[lo[j]:hi[j]].min()
-        return ts + o, ch, v
+            return self._latest
 
-    def window(self, t0, t1, wait_s=10.0):
-        """Mean value per rail over samples whose host time lies in [t0, t1], once samples past t1 have arrived."""
+    def arrays(self):
+        with self._lock:
+            return (np.asarray(self.ts, dtype=float), np.asarray(self.ch), np.asarray(self.v, dtype=float),
+                    np.asarray(self.arr, dtype=float))
+
+    def wait_past(self, t_us, wait_s=10.0):
+        """Block until a sample stamped after t_us has arrived (or wait_s)."""
         deadline = time.perf_counter() + wait_s
-        while True:
-            t, ch, v = self._host_times()
-            if (t.size and t.max() >= t1 + 2.0 / self.rate) or time.perf_counter() > deadline:
-                break
-            time.sleep(0.02)
-        m = (t >= t0) & (t <= t1)
+        while time.perf_counter() < deadline:
+            c = self.latest()
+            if c is not None and c[0] > t_us:
+                return True
+            time.sleep(0.01)
+        return False
+
+    def window(self, t0_us, t1_us):
+        """Per rail: mean value (W) and sample count over samples stamped in [t0_us, t1_us]."""
+        ts, ch, v, _ = self.arrays()
+        m = (ts >= t0_us) & (ts <= t1_us)
         return ({nm: float(v[m & (ch == c)].mean()) if np.any(m & (ch == c)) else None for c, nm in enumerate(RAILS)},
                 {nm: int(np.sum(m & (ch == c))) for c, nm in enumerate(RAILS)})
 
-    def measured_rate(self, t0, t1):
-        _, n = self.window(t0, t1)
-        return float(np.median(list(n.values()))) / max(t1 - t0, 1e-9)
+    def energy(self, t0_us, t1_us, idle_W):
+        """Per rail: sum over samples in [t0_us, t1_us] of (value - idle) x period (J), i.e. the dynamic energy."""
+        ts, ch, v, _ = self.arrays()
+        m = (ts >= t0_us) & (ts <= t1_us)
+        out = {}
+        for c, nm in enumerate(RAILS):
+            k = m & (ch == c)
+            out[nm] = float(np.sum(v[k] - idle_W[nm]) / self.rate) if np.any(k) and idle_W.get(nm) is not None else None
+        return out, {nm: int(np.sum(m & (ch == c))) for c, nm in enumerate(RAILS)}
 
     def close(self):
         self._stop = True
         self.th.join(timeout=2)
         self.pm.stop_auto_power_measurement()
         self.graph.stop()
+
+
+def mean_taps(in_hw, k, stride, pad, out_hw):
+    """Mean number of output positions an input event at a uniformly random position reaches."""
+    n = np.zeros(in_hw)
+    for x in range(in_hw):
+        o0, o1 = max(0, -(-(x + pad - k + 1) // stride)), min(out_hw - 1, (x + pad) // stride)
+        n[x] = max(0, o1 - o0 + 1)
+    return float(n.mean() ** 2)
+
+
+def synaptic_ops(cores, data_events, counts):
+    """Synaptic operations of one run: each event into core l updates mean_taps x cout_l neurons; the events into
+    core l > 0 are core l - 1's spikes (sum pooling keeps the count)."""
+    n_in = [int(data_events)] + [int(sum(int(np.asarray(c).sum()) for c in counts[l] if c is not None)) for l in range(len(cores) - 1)]
+    ops = 0.0
+    for l, c in enumerate(cores):
+        L = c.layer
+        ops += n_in[l] * mean_taps(L.in_hw, L.k, L.stride, L.pad, L.out_hw) * c.cout
+    return ops, n_in
+
+
+def check_run(schedule, native, dep, cores, img, out, T, k):
+    logits = np.asarray(out["readout"]["logits"])
+    if schedule == "completion":
+        return completion_check(dep, img, out["counts"], T, k, logits)
+    if native:
+        return native_check(cores, image_planes(img, k), out["counts"], T, logits)
+    return step_check(cores, image_planes(img, k), out["counts"], T, logits)
 
 
 def main():
@@ -124,34 +164,40 @@ def main():
     ap.add_argument("--schedule", required=True, choices=["native", "step", "completion"])
     ap.add_argument("--runs", type=int, default=100)
     ap.add_argument("--image", type=int, default=0, help="index into the export's test images")
+    ap.add_argument("--passes", nargs="+", default=["held", "free"], choices=["held", "free"])
+    ap.add_argument("--hold-ms", type=float, default=60.0, help="held pass: the first run's release margin; then per core 1.3 x the core's largest write + 20 ms, at least 25 ms")
+    ap.add_argument("--hold-native-ms", type=float, default=None, help="held pass, event-triggered: the whole image's margin (default 3 x the first write + 300 ms)")
     ap.add_argument("--idle-s", type=float, default=5.0)
-    ap.add_argument("--rate", type=int, default=99, help="power monitor sampling rate (Hz); the kit accepts below 100")
+    ap.add_argument("--tail-ms", type=float, default=150.0, help="energy: samples after the run's last stamp still charged to it")
+    ap.add_argument("--rate", type=float, default=99.0, help="power monitor sampling rate (Hz); the kit accepts below 100")
     ap.add_argument("--quiet-ms", type=float, default=50.0, help="event-triggered: output silence that ends an image")
+    ap.add_argument("--save-log", action="store_true", help="keep every phase record of every run (large)")
     ap.add_argument("--out-dir", default="results/cost/bench")
+    ap.add_argument("--tag", default="")
     a = ap.parse_args()
 
     layers, imgs, labels, k, meta = load_layers(a.export)
     tag = pathlib.Path(a.export).stem.replace("_layers", "")
     out_dir = (ROOT / a.out_dir) if not pathlib.Path(a.out_dir).is_absolute() else pathlib.Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"bench_{tag}_{a.schedule}_T{a.T}_img{a.image}_n{a.runs}.json"
+    path = out_dir / f"bench_{tag}_{a.schedule}_T{a.T}_img{a.image}_n{a.runs}{('_' + a.tag) if a.tag else ''}.json"
     if path.exists():
         print(f"exists, skipping: {path}")
         return
 
-    free = a.schedule == "native"
-    chip = ChipBackend(light_reset="config", routing="chip" if free else "host")
-    r = Runner(layers, chip, a.schedule, shadow=None, k=k, pipeline=not free)
+    native = a.schedule == "native"
+    chip = ChipBackend(light_reset="config", routing="chip" if native else "host")
+    r = Runner(layers, chip, a.schedule, shadow=None, k=k, pipeline=False)
     r.readback = False
     dep = deployed_layers(layers, r.cores)
     img, label = imgs[a.image], int(labels[a.image])
+    nL = len(r.cores)
 
-    last = {}
-    if free:                                                          # record the last output spike's arrival
-        orig = chip.wait_quiet
+    last_arrival = {}
+    if native:                                                    # free pass: the host time the last output spike arrived
+        orig_wait = chip.wait_quiet
 
         def wait_quiet(quiet_s=0.05, timeout_s=30.0):
-            t0 = time.perf_counter()
             seen = [0]
             orig_drain = chip._drain
 
@@ -160,86 +206,143 @@ def main():
                 m = sum(len(p) for p in chip._pending)
                 if m > seen[0]:
                     seen[0] = m
-                    last["arrival"] = time.perf_counter()
+                    last_arrival["t"] = time.perf_counter()
             chip._drain = drain
-            last["arrival"] = t0
+            last_arrival["t"] = time.perf_counter()
             try:
-                return orig(quiet_s, timeout_s)
+                return orig_wait(quiet_s, timeout_s)
             finally:
                 chip._drain = orig_drain
         chip.wait_quiet = wait_quiet
 
     chip.reset()
     power = PowerLog(chip.dk, a.rate)
-    t_idle0 = time.perf_counter()
+    chip.clock = power
+    time.sleep(0.5)
+    c0 = power.latest()
     time.sleep(a.idle_s)
-    t_idle1 = time.perf_counter()
-    idle, idle_n = power.window(t_idle0 + 0.5, t_idle1)
-    rate_meas = power.measured_rate(t_idle0 + 0.5, t_idle1)
-    print(f"idle {sum(v for v in idle.values() if v) * 1e3:.2f} mW over {min(idle_n.values())} samples per rail, "
-          f"sampling {rate_meas:.0f} Hz (asked {a.rate}, kit set {power.rate:.3f})", flush=True)
+    c1 = power.latest()
+    idle_W, idle_n = power.window(c0[0], c1[0])
+    idle_mW = 1e3 * sum(v for v in idle_W.values() if v is not None)
+    print(f"idle {idle_mW:.3f} mW over {min(idle_n.values())} samples per rail; sampling {power.rate:.3f} Hz; "
+          f"rails mW " + ", ".join(f"{nm} {1e3 * v:.3f}" for nm, v in idle_W.items() if v is not None), flush=True)
 
-    rows = []
-    for i in range(a.runs):
-        t_a = time.perf_counter()
-        if free:
-            out = r.run_native_free(img, a.T, quiet_s=a.quiet_ms / 1e3)
+    results = {}
+    hold = [a.hold_ms * 1e3] * nL
+    hold_native = a.hold_native_ms * 1e3 if a.hold_native_ms else None
+    for pas in a.passes:
+        held = pas == "held"
+        rows, logs = [], []
+        for i in range(a.runs):
+            if held:
+                chip.hold_us = (hold_native or max(300e3, 4 * hold[0])) if native else list(hold)
+            else:
+                chip.hold_us = None
+            t_a = time.perf_counter()
+            if native:
+                out = r.run_native_free(img, a.T, quiet_s=a.quiet_ms / 1e3, single_release=held, timeout_s=60.0)
+            else:
+                out = r.run(img, a.T, compare_states=False)
+            t_b = time.perf_counter()
+            log = out["log"]
+            readout_s = getattr(r, "last_readout_s", 0.0)
+            row = dict(run=i, reset_ms=1e3 * getattr(chip, "last_reset_s", 0.0), readout_ms=1e3 * readout_s,
+                       phases=len(log), markers_ok=bool(out["markers_ok"]), stamp_anomalies=int(getattr(chip.book, "anomalies", 0)))
+            if held:
+                if native:
+                    p = log[0]
+                    R, first, last = p["release_us"], p["first_us"], p["last_us"]
+                    chip_us = (last - R) if (R is not None and last is not None) else None
+                    row.update(chip_ms=chip_us / 1e3 if chip_us is not None else None,
+                               fill_ms=(first - R) / 1e3 if (R is not None and first is not None) else None,
+                               slack_ms=p["slack_us"] / 1e3 if p.get("slack_us") is not None else None,
+                               write_ms=p.get("write_ms"), span_us=(R, last), hold_ms=chip.hold_us / 1e3,
+                               chip_ms_by_core=[(lb - R) / 1e3 if lb is not None else None for lb in (p.get("last_us_by_core") or [])])
+                    if hold_native is None:                       # next runs: three writes plus 300 ms
+                        hold_native = 3 * (p.get("write_ms") or 0) * 1e3 + 300e3
+                else:
+                    ph = [p for p in log if p.get("chip_us") is not None and p.get("release_us") is not None]
+                    dev = [(p["chip_us"] - p["release_us"]) / 1e3 for p in ph]
+                    kinds = [p["phase"] for p in ph]
+                    data = sum(d for d, kd in zip(dev, kinds) if kd == "data")
+                    check = sum(d for d, kd in zip(dev, kinds) if kd in ("frame", "check"))
+                    slacks = [p["slack_us"] for p in ph if p.get("slack_us") is not None]
+                    row.update(chip_ms=data + check, chip_data_ms=data, chip_check_ms=check,
+                               chip_ms_by_core=[sum(d for d, p in zip(dev, ph) if p["core"] == l) for l in range(nL)],
+                               slack_ms=min(slacks) / 1e3 if slacks else None, phases_timed=len(ph),
+                               span_us=(min(p["release_us"] for p in ph), max(p["chip_us"] for p in ph)),
+                               hold_ms=[h / 1e3 for h in hold])
+                    for l in range(nL):                           # next run's margins from this run's writes
+                        ws = [(p["write_ms"] or 0) for p in ph if p["core"] == l]
+                        hold[l] = max(25e3, 1.3 * max(ws) * 1e3 + 20e3) if ws else hold[l]
+                s0, s1 = row["span_us"]
+                power.wait_past(s1 + a.tail_ms * 1e3)
+                e, n = power.energy(s0, s1 + a.tail_ms * 1e3, idle_W)
+                e_tot = sum(v for v in e.values() if v is not None)
+                row.update(energy_dyn_uJ=1e6 * e_tot, energy_by_rail_uJ={nm: (1e6 * v if v is not None else None) for nm, v in e.items()},
+                           samples=min(n.values()), power_mW=(idle_mW + 1e6 * e_tot / row["chip_ms"]) if row["chip_ms"] else None)
+            else:
+                issues = [p["t_issue"] for p in log if p.get("t_issue") is not None]
+                t_start = min(issues) if issues else t_a
+                t_end = (last_arrival["t"] + readout_s) if native else t_b
+                row.update(e2e_ms=1e3 * (t_end - t_start), wall_ms=1e3 * (t_b - t_a),
+                           write_ms=sum((p.get("write_ms") or 0) for p in log))
+            chk = check_run(a.schedule, native, dep, r.cores, img, out, a.T, k)
+            data_events = log[0]["events"] if native else sum(p.get("input_events", 0) for p in log if p.get("core") == 0)
+            ops, n_in = synaptic_ops(r.cores, data_events, out["counts"])
+            row.update(prediction=int(chk["prediction"]), reference_prediction=int(chk["reference_prediction"]),
+                       mismatch=int(chk["mismatch"]), sops=ops, events_in_by_core=n_in)
+            rows.append(row)
+            if a.save_log or i == 0:
+                logs.append([[p.get(key) for key in ("core", "step", "phase", "events", "release_us", "chip_us", "last_us",
+                                                      "slack_us", "write_ms", "host_ms", "wall_ms", "t_issue", "t_done")] for p in log])
+            x = row
+            if held:
+                print(f"{pas} run {i}: chip {x['chip_ms']:8.1f} ms" + (f" (data {x['chip_data_ms']:.1f}, check {x['chip_check_ms']:.1f})" if not native else f" (fill {x['fill_ms']:.1f})")
+                      + f"  P {x['power_mW']:7.2f} mW  E_dyn {x['energy_dyn_uJ']:9.1f} uJ  samples {x['samples']}  slack {x['slack_ms']:.0f} ms"
+                      f"  SOPs {x['sops'] / 1e6:.2f} M  pred {x['prediction']} ref {x['reference_prediction']} mismatch {x['mismatch']}", flush=True)
+            else:
+                print(f"{pas} run {i}: end-to-end {x['e2e_ms']:8.1f} ms  (writes {x['write_ms']:.0f} ms, readout {x['readout_ms']:.0f} ms)"
+                      f"  pred {x['prediction']} ref {x['reference_prediction']} mismatch {x['mismatch']}", flush=True)
+
+        def ms(key):
+            v = np.asarray([x[key] for x in rows if x.get(key) is not None], dtype=float)
+            return dict(mean=float(v.mean()), sd=float(v.std(ddof=1)) if len(v) > 1 else 0.0, n=int(len(v))) if len(v) else None
+        summ = dict(runs=len(rows), runs_exact=sum(x["mismatch"] == 0 for x in rows),
+                    runs_matching_reference=sum(x["prediction"] == x["reference_prediction"] for x in rows),
+                    markers_ok=all(x["markers_ok"] for x in rows), stamp_anomalies=sum(x["stamp_anomalies"] for x in rows),
+                    sops=ms("sops"), reset_ms=ms("reset_ms"), readout_ms=ms("readout_ms"))
+        if held:
+            summ.update(chip_ms=ms("chip_ms"), chip_data_ms=ms("chip_data_ms"), chip_check_ms=ms("chip_check_ms"), fill_ms=ms("fill_ms"),
+                        power_mW=ms("power_mW"), energy_dyn_uJ=ms("energy_dyn_uJ"),
+                        min_slack_ms=min(x["slack_ms"] for x in rows if x.get("slack_ms") is not None),
+                        min_samples=min(x["samples"] for x in rows),
+                        chip_ms_by_core=[float(np.mean([x["chip_ms_by_core"][l] for x in rows if x.get("chip_ms_by_core") and x["chip_ms_by_core"][l] is not None]))
+                                         if any(x.get("chip_ms_by_core") and x["chip_ms_by_core"][l] is not None for x in rows) else None for l in range(nL)])
         else:
-            out = r.run(img, a.T, compare_states=False)
-        t_b = time.perf_counter()
-        issues = [p["t_issue"] for p in out["log"] if p.get("t_issue") is not None]
-        t_start = min(issues) if issues else t_a + getattr(chip, "last_reset_s", 0.0)
-        readout_s = getattr(r, "last_readout_s", 0.0)
-        if free:
-            t_end = last["arrival"] + readout_s                           # silence wait excluded
-        else:
-            t_end = t_b
-        lat = t_end - t_start
-        p_run, n_run = power.window(t_start, t_end)
-        logits = np.asarray(out["readout"]["logits"])
-        if a.schedule == "completion":
-            chk = completion_check(dep, img, out["counts"], a.T, k, logits)
-        elif free:
-            chk = native_check(r.cores, image_planes(img, k), out["counts"], a.T, logits)
-        else:
-            chk = step_check(r.cores, image_planes(img, k), out["counts"], a.T, logits)
-        p_tot = sum(v for v in p_run.values() if v is not None)
-        i_tot = sum(v for v in idle.values() if v is not None)
-        rows.append(dict(run=i, latency_ms=1e3 * lat, reset_ms=1e3 * getattr(chip, "last_reset_s", 0.0),
-                         readout_ms=1e3 * readout_s, wall_ms=1e3 * (t_b - t_a), power_mW=1e3 * p_tot,
-                         power_by_rail_mW={nm: (1e3 * v if v is not None else None) for nm, v in p_run.items()},
-                         samples=min(n_run.values()), energy_dyn_uJ=1e6 * (p_tot - i_tot) * lat,
-                         phases=len(out["log"]), prediction=chk["prediction"],
-                         reference_prediction=chk["reference_prediction"], mismatch=int(chk["mismatch"]),
-                         markers_ok=bool(out["markers_ok"]), stamp_anomalies=int(getattr(chip.book, "anomalies", 0))))
-        x = rows[-1]
-        print(f"run {i}: latency {x['latency_ms']:8.1f} ms  power {x['power_mW']:7.2f} mW  E_dyn {x['energy_dyn_uJ']:9.1f} uJ  "
-              f"samples {x['samples']}  pred {x['prediction']} ref {x['reference_prediction']} mismatch {x['mismatch']}", flush=True)
+            summ.update(e2e_ms=ms("e2e_ms"), write_ms=ms("write_ms"))
+        results[pas] = dict(summary=summ, rows=rows, logs=logs)
+        print(f"== {pas}: " + ", ".join(f"{key} {v['mean']:.2f} +- {v['sd']:.2f}" for key, v in summ.items() if isinstance(v, dict) and v and "mean" in v)
+              + f"; exact {summ['runs_exact']}/{summ['runs']}", flush=True)
+
     power.close()
     chip.close()
-
-    def ms(key):
-        v = np.asarray([x[key] for x in rows], dtype=float)
-        return dict(mean=float(v.mean()), sd=float(v.std(ddof=1)) if len(v) > 1 else 0.0)
-    summary = dict(runs=len(rows), latency_ms=ms("latency_ms"), power_mW=ms("power_mW"), energy_dyn_uJ=ms("energy_dyn_uJ"),
-                   reset_ms=ms("reset_ms"), wall_ms=ms("wall_ms"), idle_power_mW=1e3 * sum(v for v in idle.values() if v),
-                   idle_by_rail_mW={nm: (1e3 * v if v is not None else None) for nm, v in idle.items()},
-                   sampling_hz=rate_meas, sampling_hz_set=power.rate, min_samples_per_run=min(x["samples"] for x in rows),
-                   predictions=sorted({x["prediction"] for x in rows}), label=label,
-                   reference_prediction=rows[0]["reference_prediction"],
-                   runs_matching_reference=sum(x["prediction"] == x["reference_prediction"] for x in rows),
-                   runs_exact=sum(x["mismatch"] == 0 for x in rows), markers_ok=all(x["markers_ok"] for x in rows),
-                   stamp_anomalies=sum(x["stamp_anomalies"] for x in rows))
-    doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name,
-               arch=meta.get("arch"), checkpoint=meta.get("checkpoint"), schedule=a.schedule, T=a.T, k=k, image=a.image,
-               driver="run_native_free (chip routing)" if free else ("pipelined per-step" if a.schedule == "step" else "batched completion"),
-               reset="config", rate_asked=a.rate, idle_s=a.idle_s, quiet_ms=a.quiet_ms if free else None,
-               summary=summary, rows=rows)
+    doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name, arch=meta.get("arch"),
+               checkpoint=meta.get("checkpoint"), schedule=a.schedule, T=a.T, k=k, image=a.image, label=label, runs=a.runs,
+               driver="run_native_free (chip routing)" if native else "sequential " + a.schedule + " (host routing)", reset="config",
+               options=dict(hold_ms=a.hold_ms, hold_native_ms=(hold_native / 1e3 if hold_native else None), idle_s=a.idle_s, tail_ms=a.tail_ms,
+                            rate_set=power.rate, quiet_ms=a.quiet_ms if native else None),
+               idle_mW=idle_mW, idle_by_rail_mW={nm: (1e3 * v if v is not None else None) for nm, v in idle_W.items()},
+               cores=[dict(name=c.layer.name, cout=c.cout, in_hw=c.layer.in_hw, out_hw=c.layer.out_hw, k=c.layer.k) for c in r.cores],
+               passes=results)
     path.write_text(json.dumps(doc, indent=1))
-    s = summary
-    print(f"-> {path}\n   latency {s['latency_ms']['mean']:.1f} +- {s['latency_ms']['sd']:.1f} ms, power {s['power_mW']['mean']:.2f} +- "
-          f"{s['power_mW']['sd']:.2f} mW, E_dyn {s['energy_dyn_uJ']['mean']:.1f} +- {s['energy_dyn_uJ']['sd']:.1f} uJ, idle "
-          f"{s['idle_power_mW']:.2f} mW, exact {s['runs_exact']}/{s['runs']}, matching {s['runs_matching_reference']}/{s['runs']}", flush=True)
+    h, f = results.get("held", {}).get("summary"), results.get("free", {}).get("summary")
+    print(f"-> {path}")
+    if h:
+        print(f"   chip {h['chip_ms']['mean']:.1f} +- {h['chip_ms']['sd']:.1f} ms, P {h['power_mW']['mean']:.2f} +- {h['power_mW']['sd']:.2f} mW, "
+              f"E_dyn {h['energy_dyn_uJ']['mean']:.1f} +- {h['energy_dyn_uJ']['sd']:.1f} uJ, SOPs {h['sops']['mean'] / 1e6:.2f} M, min slack {h['min_slack_ms']:.0f} ms")
+    if f:
+        print(f"   end-to-end {f['e2e_ms']['mean']:.1f} +- {f['e2e_ms']['sd']:.1f} ms" + (f", host {f['e2e_ms']['mean'] - h['chip_ms']['mean']:.1f} ms" if h else ""))
 
 
 if __name__ == "__main__":

@@ -570,7 +570,8 @@ class Runner:
             self._sh_spikes[l] += res[1]["spikes"]
         rec = dict(threshold=int(threshold), events=len(events), marker_ok=r["ok"], host_ms=r["host_ms"],
                    chip_us=r["chip_us"], last_us=r.get("last_us"), wall_ms=1e3 * (time.perf_counter() - t0),
-                   write_ms=r.get("write_ms"))
+                   write_ms=r.get("write_ms"), release_us=r.get("release_us"), slack_us=r.get("slack_us"),
+                   t_issue=t0, t_done=time.perf_counter())
         if self.shadow is not None:
             a = counts_of(r["spikes"], c.nout, c.out_hw)[:c.cout + 1]
             s = counts_of(res[1]["spikes"], c.nout, c.out_hw)[:c.cout + 1]
@@ -735,7 +736,8 @@ class Runner:
             raise BarrierError(f"core {l} ({getattr(self.backend, 'name', type(self.backend).__name__)}): {r['markers']} marker spikes, threshold {fl['threshold']}")
         rec = dict(threshold=fl["threshold"], events=len(fl["events"]), marker_ok=r["ok"], host_ms=r["host_ms"],
                    chip_us=r["chip_us"], last_us=r.get("last_us"), wall_ms=1e3 * (time.perf_counter() - fl["t0"]),
-                   write_ms=r.get("write_ms"), t_issue=fl["t0"], t_done=time.perf_counter())
+                   write_ms=r.get("write_ms"), release_us=r.get("release_us"), slack_us=r.get("slack_us"),
+                   t_issue=fl["t0"], t_done=time.perf_counter())
         return r["spikes"], rec
 
     def _run_pipelined(self, inputs, T, out):
@@ -862,7 +864,7 @@ class Runner:
                 out["counts"][l][t] = z
             routed = route_spikes(spikes, c.pool_after, c.cout + 1) if not c.last else []
 
-    def run_native_free(self, inputs, T, quiet_s=0.05, timeout_s=30.0):
+    def run_native_free(self, inputs, T, quiet_s=0.05, timeout_s=30.0, single_release=False):
         """Event-triggered execution as deployment runs it: every core at theta, the chip routing spikes from core to
         core, no markers and no barriers. Per step the host writes core 0's input events and every core's bias frames
         (the delivered bias of the step, as the marker-closed native driver sends them) in one burst, T steps back to
@@ -879,14 +881,28 @@ class Runner:
             self._set_threshold(l, c.theta)
         t0 = time.perf_counter()
         n_sent = 0
-        for t in range(T):
-            self.backend.send(0, list(self._input_events(inputs, t)) + self.cores[0].plan.raised + self.cores[0].frame_order(self.cores[0].plan.check))
-            n_sent += len(inputs[t])
-            for l in range(1, nL):
-                c = self.cores[l]
-                self.backend.send(l, c.plan.raised + c.frame_order(c.plan.check))
+        release = None
+        if single_release:
+            # the whole image's events in one held write, released at one stamp (the cost measurement: the chip's
+            # time from the release to its last output spike, the host's write excluded)
+            items = []
+            for t in range(T):
+                items.append((0, list(self._input_events(inputs, t)) + self.cores[0].plan.raised + self.cores[0].frame_order(self.cores[0].plan.check)))
+                n_sent += len(inputs[t])
+                for l in range(1, nL):
+                    c = self.cores[l]
+                    items.append((l, c.plan.raised + c.frame_order(c.plan.check)))
+            release = self.backend.send_multi(items)
+        else:
+            for t in range(T):
+                self.backend.send(0, list(self._input_events(inputs, t)) + self.cores[0].plan.raised + self.cores[0].frame_order(self.cores[0].plan.check))
+                n_sent += len(inputs[t])
+                for l in range(1, nL):
+                    c = self.cores[l]
+                    self.backend.send(l, c.plan.raised + c.frame_order(c.plan.check))
         t_sent = time.perf_counter()
-        spikes = self.backend.wait_quiet(quiet_s, timeout_s)          # per core: (f, x, y) of every spike seen
+        grace = (self.backend.hold_us / 1e6 + 0.1) if single_release else 0.0   # the release is still to come
+        spikes = self.backend.wait_quiet(quiet_s, timeout_s, grace) # per core: (f, x, y) of every spike seen
         t_done = time.perf_counter()
         out = dict(counts=[[None] * T for _ in range(nL)], states=[[None] * T for _ in range(nL)],
                    saturation=[[None] * T for _ in range(nL)], log=[], spike_mismatch=0, state_mismatch=0,
@@ -898,8 +914,13 @@ class Runner:
             z = np.zeros_like(out["counts"][l][0])
             for t in range(1, T):
                 out["counts"][l][t] = z
+        b = self.backend
         out["log"].append(dict(core=None, step=None, phase="native_free", events=n_sent, host_ms=1e3 * (t_sent - t0),
-                               wall_ms=1e3 * (t_done - t0), quiet_s=quiet_s, t_issue=t0, t_done=t_done))
+                               wall_ms=1e3 * (t_done - t0), quiet_s=quiet_s, t_issue=t0, t_done=t_done,
+                               release_us=release, slack_us=getattr(b, "slack_us", None) if single_release else None,
+                               first_us=getattr(b, "quiet_first_us", None), last_us=getattr(b, "quiet_last_us", None),
+                               first_us_by_core=getattr(b, "quiet_first_by", None), last_us_by_core=getattr(b, "quiet_last_by", None),
+                               write_ms=getattr(b, "write_ms", None) if single_release else None))
         for l in range(nL):
             self._set_threshold(l, RAISED)
         out["readout"] = self._readout(out, T)

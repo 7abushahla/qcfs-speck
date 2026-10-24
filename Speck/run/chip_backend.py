@@ -66,7 +66,7 @@ class ChipBackend:
 
     def __init__(self, device=DEVICE, low=FLOOR, timeout=3.0, drain_polls=3, post_barrier_s=0.0, monitor_off=(),
                  routing="host", stamp_us=None, stamp_step=1, poll_s=0.0005, light_reset=False, arm_sleep_s=0.002,
-                 settle_us=2000, gap_us=5000, settle_host_s=0.006):
+                 settle_us=2000, gap_us=5000, settle_host_s=0.006, hold_us=None, clock=None):
         if routing not in ("host", "chip"):
             raise ValueError(routing)
         self.poll_s = poll_s                          # pause between output-buffer polls while waiting for a marker
@@ -80,6 +80,11 @@ class ChipBackend:
         self.routing = routing                        # host: the host forwards spikes; chip: the chip routes them
         self.stamp_us = stamp_us                      # diagnostic: stamp a phase's events stamp_us + stamp_step * i after a
         self.stamp_step = stamp_step                  # stopwatch reset (the sequencer releases them that far apart)
+        self.hold_us = hold_us                        # cost measurement: every send is stamped chip_now_us() + hold_us, with no
+        self.clock = clock                            #   stopwatch reset, so the sequencer holds the phase until the host's write
+        self._last_stamp_host = None                  #   has landed and releases it whole (chip time = marker stamp - release);
+                                                      #   clock: an object with latest() -> (stamp_us, host_time) or None, a second
+                                                      #   source of the chip's current time (the bench's power monitor samples)
         self.device, self.low, self.timeout, self.drain_polls = device, low, timeout, drain_polls
         self.monitor_off = set(monitor_off)           # diagnostic: cores whose monitor is disabled (no spikes leave)
         self.post_barrier_s = post_barrier_s          # diagnostic: extra collection after each marker
@@ -177,6 +182,7 @@ class ChipBackend:
         self.book = PhaseBook(len(cores), self.settle_us, self.gap_us, self.settle_host_s)
         self._t0s = [None] * len(cores)
         self._n_sent_by, self._write_ms_by = [None] * len(cores), [None] * len(cores)
+        self._release_by, self._slack_by = [None] * len(cores), [None] * len(cores)
         self._seen = [None] * len(cores)              # poll_marker: (time the marker was seen, spikes pending then)
         time.sleep(0.5)
         self.registers_ok = self._check_registers()
@@ -369,7 +375,14 @@ class ChipBackend:
         self._t0s[l] = self._t0                       # per core, for phases of several cores in flight
         self._n_sent = len(events)
         self._n_sent_by[l] = len(events)
-        if events and self.stamp_us:
+        if events and self.hold_us:
+            hold = self.hold_us[l] if isinstance(self.hold_us, (list, tuple)) else self.hold_us   # per core or one value
+            R = self._release_stamp(hold)             # held by the sequencer until the stopwatch reaches R; no reset, so the
+            self._release_by[l] = R                   # stamps of the whole run share one clock with the power monitor's
+            self.inbuf.write(self._held_spikes(l, events, R))
+            now = self.chip_now_us()
+            self._slack_by[l] = (R - now) if now is not None else None   # chip time still to run when the write ended
+        elif events and self.stamp_us:
             self.sw.reset()                           # the sequencer holds each event until the stopwatch reaches its stamp
             self.inbuf.write([spike(core, self.in_phys(l, int(ch)), int(x), int(y), self.stamp_us + self.stamp_step * i)
                               for i, (ch, x, y) in enumerate(events)])
@@ -388,6 +401,7 @@ class ChipBackend:
         self._write_ms_by[l] = self.write_ms
 
     def _collect(self, ev):
+        prev = self.book.last_stamp
         for e in ev:
             if isinstance(e, samna.speck2f.event.Spike) and e.layer in self.core_of:
                 l = self.core_of[e.layer]
@@ -396,7 +410,62 @@ class ChipBackend:
                     self.dead_spikes += 1                  # a dead physical feature fired: never expected
                     continue
                 self.book.add(l, f, int(e.x), int(e.y), int(e.timestamp))
+        if self.book.last_stamp is not None and self.book.last_stamp != prev:
+            self._last_stamp_host = time.perf_counter()
 
+    def chip_now_us(self):
+        """The chip's current stopwatch time, estimated from the latest stamp seen on the output stream (spikes, and the
+        clock's samples if one is set) extrapolated by the host time since; it lags the chip by the transport delay,
+        so a release stamped chip_now_us() + hold_us is in the chip's future by at least hold_us. None before any
+        stamp has been seen."""
+        now = time.perf_counter()
+        est = []
+        if self.book.last_stamp is not None and self._last_stamp_host is not None:
+            est.append(self.book.last_stamp + 1e6 * (now - self._last_stamp_host))
+        if self.clock is not None:
+            c = self.clock.latest()
+            if c is not None:
+                est.append(c[0] + 1e6 * (now - c[1]))
+        return max(est) if est else None
+
+    def _held_spikes(self, l, events, stamp):
+        core = self.order[l]
+        return [spike(core, self.in_phys(l, int(ch)), int(x), int(y), stamp) for ch, x, y in events]
+
+    def _release_stamp(self, hold):
+        now = self.chip_now_us()
+        if now is None:                               # nothing seen yet: start the stopwatch over and hold from zero
+            self.sw.reset()
+            self._last_stamp_host = None
+            return int(hold)
+        return int(now + hold)
+
+    def send_multi(self, items):
+        """Several cores' events in one held write, all released together at one stamp (event-triggered execution of
+        a whole image: the chip receives every step's events at its own pace, the host's write excluded). items:
+        [(l, events), ...] in the order the chip is to receive them."""
+        if not self.hold_us:
+            raise ValueError("send_multi needs hold_us")
+        self._t0 = time.perf_counter()
+        R = self._release_stamp(max(self.hold_us) if isinstance(self.hold_us, (list, tuple)) else self.hold_us)
+        out = []
+        for l in range(len(self.cores)):
+            self._n_sent_by[l] = 0
+        for l, events in items:
+            self._t0s[l] = self._t0
+            self._n_sent_by[l] += len(events)
+            self._release_by[l] = R
+            out += self._held_spikes(l, events, R)
+        self._n_sent = len(out)
+        self.inbuf.write(out)
+        self.write_ms = 1e3 * (time.perf_counter() - self._t0)
+        now = self.chip_now_us()
+        slack = (R - now) if now is not None else None
+        for l, _ in items:
+            self._write_ms_by[l] = self.write_ms
+            self._slack_by[l] = slack
+        self.release_us, self.slack_us = R, slack
+        return R
     def wait_marker(self, l):
         c = self.cores[l]
         t0, found, quiet = self._t0, False, 0
@@ -460,7 +529,8 @@ class ChipBackend:
         others = [k for k, p in enumerate(self._pending) if p]
         return dict(ok=found and len(mk) == 1, markers=len(mk), host_ms=host_ms, chip_us=mk[0] if mk else None,
                     spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag, last_us=last_us,
-                    write_ms=self._write_ms_by[l], n_sent=self._n_sent_by[l])
+                    write_ms=self._write_ms_by[l], n_sent=self._n_sent_by[l],
+                    release_us=self._release_by[l], slack_us=self._slack_by[l])
 
     def poll_marker(self, l, drain=True, quiet_s=0.0005):
         """Non-blocking wait_marker for phases of several cores in flight. The phase closes once its marker has
@@ -488,9 +558,10 @@ class ChipBackend:
         self._seen[l] = None
         return self._close_phase(l, True, host_ms)
 
-    def wait_quiet(self, quiet_s=0.05, timeout_s=30.0):
+    def wait_quiet(self, quiet_s=0.05, timeout_s=30.0, grace_s=0.0):
         """Drain until no event has arrived for quiet_s (or timeout_s has passed); returns every core's spikes seen since
-        the last reset or close, as (f, x, y), and clears them."""
+        the last reset or close, as (f, x, y), and clears them. grace_s: silence before it does not end the wait (a held
+        release still to come)."""
         t0 = time.perf_counter()
         last = t0
         n = sum(len(p) for p in self._pending)
@@ -500,10 +571,14 @@ class ChipBackend:
             now = time.perf_counter()
             if m > n:
                 n, last = m, now
-            elif now - last >= quiet_s or now - t0 > timeout_s:
+            elif (now - last >= quiet_s and now - t0 >= grace_s) or now - t0 > timeout_s:
                 break
             time.sleep(0.001)
         out = [[(f, x, y) for f, x, y, _ in p] for p in self._pending]
+        ts = [t for p in self._pending for _, _, _, t in p]
+        self.quiet_first_us, self.quiet_last_us = (min(ts), max(ts)) if ts else (None, None)
+        self.quiet_first_by = [min((t for _, _, _, t in p), default=None) for p in self._pending]
+        self.quiet_last_by = [max((t for _, _, _, t in p), default=None) for p in self._pending]
         for p_ in self._pending:
             p_.clear()
         self.timed_out = now - t0 > timeout_s
