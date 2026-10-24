@@ -33,6 +33,8 @@ def main():
     docs = {}                                           # the held and free passes of a row may sit in two files (tags)
     for f in sorted(glob.glob(os.path.join(a.folder, "bench_*.json"))):
         d = json.load(open(f))
+        if not d.get("passes"):                         # an early-format file without held or free passes
+            continue
         m = re.search(r"bench_test_(\w+?)_L(\d+)_s(\d+)_(\w+?)_T(\d+)_img(\d+)_n(\d+)", os.path.basename(f))
         if not m:
             continue
