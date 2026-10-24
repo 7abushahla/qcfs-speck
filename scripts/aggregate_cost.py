@@ -30,16 +30,25 @@ def main():
     ap.add_argument("--latex", action="store_true")
     ap.add_argument("--json", default=None)
     a = ap.parse_args()
-    rows = []
+    docs = {}                                           # the held and free passes of a row may sit in two files (tags)
     for f in sorted(glob.glob(os.path.join(a.folder, "bench_*.json"))):
         d = json.load(open(f))
         m = re.search(r"bench_test_(\w+?)_L(\d+)_s(\d+)_(\w+?)_T(\d+)_img(\d+)_n(\d+)", os.path.basename(f))
         if not m:
             continue
-        arch, L, seed, sch, T, img, n = m.groups()
+        key = m.groups()
+        if key in docs:
+            docs[key]["passes"].update(d["passes"])
+            docs[key]["file"] += " + " + os.path.basename(f)
+        else:
+            d["file"] = os.path.basename(f)
+            docs[key] = d
+    rows = []
+    for (arch, L, seed, sch, T, img, n), d in docs.items():
+        f = d["file"]
         h = d["passes"].get("held", {}).get("summary")
         fr = d["passes"].get("free", {}).get("summary")
-        row = dict(file=os.path.basename(f), arch=arch, L=int(L), seed=int(seed), schedule=sch, T=int(T), image=int(img),
+        row = dict(file=f, arch=arch, L=int(L), seed=int(seed), schedule=sch, T=int(T), image=int(img),
                    runs=d["runs"], idle_mW=d["idle_mW"],
                    chip_ms=h and h["chip_ms"], chip_data_ms=h and h.get("chip_data_ms"), chip_check_ms=h and h.get("chip_check_ms"),
                    fill_ms=h and h.get("fill_ms"), power_mW=h and h["power_mW"], energy_dyn_uJ=h and h["energy_dyn_uJ"],

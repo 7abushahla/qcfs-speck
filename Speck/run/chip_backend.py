@@ -525,11 +525,12 @@ class ChipBackend:
         others_ts = [t for f, x, y, t in sp if not (f == c.marker and x == 0 and y == 0)]
         lag = (max(others_ts) - mk[0]) if (mk and others_ts) else None
         last_us = max((t for _, _, _, t in sp), default=None)
+        first_us = min((t for _, _, _, t in sp), default=None)
         self.lags.append((l, lag))
         others = [k for k, p in enumerate(self._pending) if p]
         return dict(ok=found and len(mk) == 1, markers=len(mk), host_ms=host_ms, chip_us=mk[0] if mk else None,
                     spikes=[(f, x, y) for f, x, y, _ in sp], stray_cores=others, lag_us=lag, last_us=last_us,
-                    write_ms=self._write_ms_by[l], n_sent=self._n_sent_by[l],
+                    write_ms=self._write_ms_by[l], n_sent=self._n_sent_by[l], first_us=first_us,
                     release_us=self._release_by[l], slack_us=self._slack_by[l])
 
     def poll_marker(self, l, drain=True, quiet_s=0.0005):

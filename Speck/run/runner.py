@@ -570,7 +570,7 @@ class Runner:
             self._sh_spikes[l] += res[1]["spikes"]
         rec = dict(threshold=int(threshold), events=len(events), marker_ok=r["ok"], host_ms=r["host_ms"],
                    chip_us=r["chip_us"], last_us=r.get("last_us"), wall_ms=1e3 * (time.perf_counter() - t0),
-                   write_ms=r.get("write_ms"), release_us=r.get("release_us"), slack_us=r.get("slack_us"),
+                   write_ms=r.get("write_ms"), release_us=r.get("release_us"), slack_us=r.get("slack_us"), first_us=r.get("first_us"),
                    t_issue=t0, t_done=time.perf_counter())
         if self.shadow is not None:
             a = counts_of(r["spikes"], c.nout, c.out_hw)[:c.cout + 1]
@@ -736,7 +736,7 @@ class Runner:
             raise BarrierError(f"core {l} ({getattr(self.backend, 'name', type(self.backend).__name__)}): {r['markers']} marker spikes, threshold {fl['threshold']}")
         rec = dict(threshold=fl["threshold"], events=len(fl["events"]), marker_ok=r["ok"], host_ms=r["host_ms"],
                    chip_us=r["chip_us"], last_us=r.get("last_us"), wall_ms=1e3 * (time.perf_counter() - fl["t0"]),
-                   write_ms=r.get("write_ms"), release_us=r.get("release_us"), slack_us=r.get("slack_us"),
+                   write_ms=r.get("write_ms"), release_us=r.get("release_us"), slack_us=r.get("slack_us"), first_us=r.get("first_us"),
                    t_issue=fl["t0"], t_done=time.perf_counter())
         return r["spikes"], rec
 
