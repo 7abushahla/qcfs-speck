@@ -171,6 +171,7 @@ class ChipBackend:
         self.core_of = {core: l for l, core in enumerate(order)}
         self.sw = self.dk.get_stop_watch()             # the device clock that stamps output events
         self.sw.reset(); self.sw.start()
+        self.sw_epoch = time.perf_counter()            # host time of the last stopwatch reset
         self.addr = []                                 # per core: (addresses of every physical neuron, logical (f, y, x))
         for l, c in enumerate(cores):
             a, idx = [], []
@@ -426,7 +427,17 @@ class ChipBackend:
             c = self.clock.latest()
             if c is not None:
                 est.append(c[0] + 1e6 * (now - c[1]))
+        # a stamp from before the last stopwatch reset (still in transit when it happened) would alias the new clock:
+        # the chip cannot be further than the host time since the reset, plus one second of slack
+        bound = 1e6 * (now - getattr(self, "sw_epoch", 0.0)) + 1e6 if getattr(self, "sw_epoch", None) else None
+        est = [e for e in est if bound is None or e <= bound]
         return max(est) if est else None
+
+    def reset_stopwatch(self):
+        """Restart the chip's stopwatch from zero (between runs, nothing in flight) and forget every older stamp."""
+        self.sw.reset()
+        self.sw_epoch = time.perf_counter()
+        self._last_stamp_host, self.book.last_stamp = None, None
 
     def _held_spikes(self, l, events, stamp):
         core = self.order[l]
@@ -435,8 +446,7 @@ class ChipBackend:
     def _release_stamp(self, hold):
         now = self.chip_now_us()
         if now is None:                               # nothing seen yet: start the stopwatch over and hold from zero
-            self.sw.reset()
-            self._last_stamp_host = None
+            self.reset_stopwatch()
             return int(hold)
         R = int(now + hold)
         if R >= (1 << 32):                            # the stopwatch is a 32-bit microsecond counter (wraps at 71.6 min)

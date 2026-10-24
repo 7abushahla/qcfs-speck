@@ -58,7 +58,8 @@ def main():
                    match_held=h and f"{h['runs_matching_reference']}/{h['runs']}", match_free=fr and f"{fr['runs_matching_reference']}/{fr['runs']}")
         if h:                                           # total inference energy P x T_inf = dynamic + idle x T_inf (the table's E_inf)
             hr = d["passes"]["held"]["rows"]
-            tot = [r["energy_dyn_uJ"] + d["idle_mW"] * r["chip_ms"] for r in hr if r.get("energy_dyn_uJ") is not None]
+            tot = [r["energy_inf_uJ"] if r.get("energy_inf_uJ") is not None else r["energy_dyn_uJ"] + d["idle_mW"] * r["chip_ms"]
+                   for r in hr if r.get("energy_dyn_uJ") is not None]   # per-run baseline when the file has it
             if tot:
                 m = sum(tot) / len(tot); sd = (sum((x - m) ** 2 for x in tot) / (len(tot) - 1)) ** 0.5 if len(tot) > 1 else 0.0
                 row["energy_inf_uJ"] = dict(mean=m, sd=sd, n=len(tot))

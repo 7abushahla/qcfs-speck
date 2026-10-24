@@ -11,10 +11,11 @@ One row = (export, T, schedule). Run one test image N times in two passes and re
          after the input is in, as reported in the table.
          Power: the kit's monitor samples the chip's five rails (I/O, RAM, logic, pixel digital, pixel analog; dev-kit
          manual Table 7, at most 100 Hz, +-50 uW per rail) with stopwatch stamps, the same clock as the spikes. Dynamic
-         energy of a run = sum over its samples of (p - p_idle) x period, over the run's span plus a tail (the chip is
-         idle while the sequencer holds, and a tail catches the monitor's filtered response); the reported power is
-         p_idle + E_dyn / T_chip, the mean over the chip's active time. p_idle: a window on the configured chip before
-         the runs.
+         energy of a run: E_inf = P_inf x T_inf = sum over its span (plus a tail for the monitor's filter) of
+         (p - b) x period, plus b x T_inf, where b is the run's own idle baseline: the samples between its phases (the
+         chip idle in its configured state while the host prepares the next phase), or before its release for
+         event-triggered execution. A per-run baseline removes the drift of the idle power over an hour-long row,
+         which a single baseline would integrate over a span 7 to 39 times T_inf. P_inf = E_inf / T_inf.
   free   the same computation with no holds, events released on arrival (chip_run's execution): the kit's end-to-end
          time per image on the host clock, from the first write to the output read; host time = end-to-end - chip.
 
@@ -127,6 +128,20 @@ class PowerLog:
             out[nm] = float(np.sum(v[k] - idle_W[nm]) / self.rate) if np.any(k) and idle_W.get(nm) is not None else None
         return out, {nm: int(np.sum(m & (ch == c))) for c, nm in enumerate(RAILS)}
 
+    def baseline(self, t0_us, t1_us, windows, guard_us, min_n=20):
+        """Per rail: mean value (W) over samples in [t0_us, t1_us] outside every active window (a, b) widened by
+        guard_us, i.e. the chip idle in its configured state between phases of the same run; None below min_n samples."""
+        ts, ch, v, _ = self.arrays()
+        m = (ts >= t0_us) & (ts <= t1_us)
+        for a_, b_ in windows:
+            m &= ~((ts >= a_ - guard_us) & (ts <= b_ + guard_us))
+        out, n = {}, {}
+        for c, nm in enumerate(RAILS):
+            k = m & (ch == c)
+            n[nm] = int(k.sum())
+            out[nm] = float(v[k].mean()) if n[nm] >= min_n else None
+        return out, n
+
     def close(self):
         self._stop = True
         self.th.join(timeout=2)
@@ -176,6 +191,7 @@ def main():
     ap.add_argument("--hold-native-ms", type=float, default=None, help="held pass, event-triggered: the whole image's margin (default 3 x the first write + 300 ms)")
     ap.add_argument("--idle-s", type=float, default=5.0)
     ap.add_argument("--tail-ms", type=float, default=150.0, help="energy: samples after the run's last stamp still charged to it")
+    ap.add_argument("--guard-ms", type=float, default=30.0, help="baseline: samples this close to an active phase are not idle (the monitor's filter)")
     ap.add_argument("--rate", type=float, default=99.0, help="power monitor sampling rate (Hz); the kit accepts below 100")
     ap.add_argument("--quiet-ms", type=float, default=50.0, help="event-triggered: output silence that ends an image")
     ap.add_argument("--stopwatch-reset-min", type=float, default=50.0, help="reset the chip's stopwatch between runs once it passes this many minutes (it is a 32-bit microsecond counter and wraps at 71.6)")
@@ -249,8 +265,7 @@ def main():
                 chip.hold_us = None
             now_us = chip.chip_now_us()
             if now_us is not None and now_us > a.stopwatch_reset_min * 60e6:
-                chip.sw.reset()                                   # between runs: nothing is in flight on either clock
-                chip._last_stamp_host, chip.book.last_stamp = None, None
+                chip.reset_stopwatch()                            # between runs: nothing is in flight on either clock
                 power.clear()
                 time.sleep(0.3)
                 print(f"stopwatch reset at {now_us / 60e6:.1f} min", flush=True)
@@ -309,10 +324,20 @@ def main():
                     continue
                 s0, s1 = row["span_us"]
                 power.wait_past(s1 + a.tail_ms * 1e3)
-                e, n = power.energy(s0, s1 + a.tail_ms * 1e3, idle_W)
+                g = a.guard_ms * 1e3
+                if native:                                        # idle while the sequencer holds the image, before its release
+                    b_lo, b_hi, wins = s0 - 0.8 * chip.hold_us, s0, [(s0, s1)]
+                else:                                             # idle between the run's phases (the host's turns)
+                    b_lo, b_hi, wins = s0, s1, [(p["release_us"], max(p["chip_us"], p.get("last_us") or p["chip_us"])) for p in ph]
+                base, nb = power.baseline(b_lo, b_hi, wins, g)
+                base = {nm: (base[nm] if base[nm] is not None else idle_W[nm]) for nm in RAILS}
+                e, n = power.energy(s0, s1 + a.tail_ms * 1e3, base)
                 e_tot = sum(v for v in e.values() if v is not None)
-                row.update(energy_dyn_uJ=1e6 * e_tot, energy_by_rail_uJ={nm: (1e6 * v if v is not None else None) for nm, v in e.items()},
-                           samples=min(n.values()), power_mW=(idle_mW + 1e6 * e_tot / row["chip_ms"]) if row["chip_ms"] else None)
+                base_W = sum(v for v in base.values() if v is not None)
+                e_inf = e_tot + base_W * row["chip_ms"] / 1e3       # P_inf x T_inf: the activity above the baseline plus the baseline
+                row.update(energy_dyn_uJ=1e6 * e_tot, energy_inf_uJ=1e6 * e_inf, baseline_mW=1e3 * base_W, baseline_samples=min(nb.values()),
+                           energy_by_rail_uJ={nm: (1e6 * v if v is not None else None) for nm, v in e.items()},
+                           samples=min(n.values()), power_mW=(1e6 * e_inf / row["chip_ms"]) if row["chip_ms"] else None)
             else:
                 issues = [p["t_issue"] for p in log if p.get("t_issue") is not None]
                 t_start = min(issues) if issues else t_a
@@ -332,7 +357,7 @@ def main():
             x = row
             if held:
                 print(f"{pas} run {i}: chip {x['chip_ms']:8.1f} ms" + (f" (data {x['chip_data_ms']:.1f}, check {x['chip_check_ms']:.1f})" if not native else f" (fill {x['fill_ms']:.1f})")
-                      + f"  P {x['power_mW']:7.2f} mW  E_dyn {x['energy_dyn_uJ']:9.1f} uJ  samples {x['samples']}  slack {x['slack_ms']:.0f} lead {x['lead_ms']:.1f} ms"
+                      + f"  P {x['power_mW']:7.2f} mW  E_inf {x['energy_inf_uJ']:9.1f} uJ  base {x['baseline_mW']:.3f} mW ({x['baseline_samples']})  slack {x['slack_ms']:.0f} lead {x['lead_ms']:.1f} ms"
                       f"  SOPs {x['sops'] / 1e6:.2f} M  pred {x['prediction']} ref {x['reference_prediction']} mismatch {x['mismatch']}", flush=True)
             else:
                 print(f"{pas} run {i}: end-to-end {x['e2e_ms']:8.1f} ms  (writes {x['write_ms']:.0f} ms, readout {x['readout_ms']:.0f} ms)"
@@ -347,7 +372,7 @@ def main():
                     sops=ms("sops"), reset_ms=ms("reset_ms"), readout_ms=ms("readout_ms"))
         if held:
             summ.update(chip_ms=ms("chip_ms"), chip_data_ms=ms("chip_data_ms"), chip_check_ms=ms("chip_check_ms"), fill_ms=ms("fill_ms"),
-                        power_mW=ms("power_mW"), energy_dyn_uJ=ms("energy_dyn_uJ"),
+                        power_mW=ms("power_mW"), energy_dyn_uJ=ms("energy_dyn_uJ"), energy_inf_uJ=ms("energy_inf_uJ"), baseline_mW=ms("baseline_mW"),
                         min_slack_ms=min(x["slack_ms"] for x in rows if x.get("slack_ms") is not None),
                         min_lead_ms=min(x["lead_ms"] for x in rows if x.get("lead_ms") is not None), runs_redone=redo,
                         min_samples=min(x["samples"] for x in rows),
@@ -373,8 +398,8 @@ def main():
     h, f = results.get("held", {}).get("summary"), results.get("free", {}).get("summary")
     print(f"-> {path}")
     if h:
-        print(f"   chip {h['chip_ms']['mean']:.1f} +- {h['chip_ms']['sd']:.1f} ms, P {h['power_mW']['mean']:.2f} +- {h['power_mW']['sd']:.2f} mW, "
-              f"E_dyn {h['energy_dyn_uJ']['mean']:.1f} +- {h['energy_dyn_uJ']['sd']:.1f} uJ, SOPs {h['sops']['mean'] / 1e6:.2f} M, min slack {h['min_slack_ms']:.0f} ms")
+        print(f"   T_inf {h['chip_ms']['mean']:.1f} +- {h['chip_ms']['sd']:.1f} ms, P_inf {h['power_mW']['mean']:.2f} +- {h['power_mW']['sd']:.2f} mW, "
+              f"E_inf {h['energy_inf_uJ']['mean'] / 1e3:.2f} +- {h['energy_inf_uJ']['sd'] / 1e3:.2f} mJ, baseline {h['baseline_mW']['mean']:.3f} mW, SOPs {h['sops']['mean'] / 1e6:.2f} M, min slack {h['min_slack_ms']:.0f} ms")
     if f:
         print(f"   end-to-end {f['e2e_ms']['mean']:.1f} +- {f['e2e_ms']['sd']:.1f} ms" + (f", host {f['e2e_ms']['mean'] - h['chip_ms']['mean']:.1f} ms" if h else ""))
 
