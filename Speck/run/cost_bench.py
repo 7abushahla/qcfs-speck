@@ -186,7 +186,8 @@ def main():
     ap.add_argument("--runs", type=int, default=100)
     ap.add_argument("--image", type=int, default=0, help="index into the export's test images")
     ap.add_argument("--passes", nargs="+", default=["held", "free"], choices=["held", "free"])
-    ap.add_argument("--hold-ms", type=float, default=60.0, help="held pass: the warm-up run's release margin; then per core 1.5 x the core's largest write + 30 ms, at least 30 ms")
+    ap.add_argument("--hold-ms", type=float, default=60.0, help="held pass: the warm-up run's release margin; then per phase 1.5 x its estimated write + 30 ms, at least 30 ms "
+                         "(write = 1 ms + events x the core's write time per event in its largest phase)")
     ap.add_argument("--min-slack-ms", type=float, default=10.0, help="held pass: a run whose smallest slack is below this, or whose first spike precedes its release, is redone with larger margins")
     ap.add_argument("--hold-native-ms", type=float, default=None, help="held pass, event-triggered: the whole image's margin (default 3 x the first write + 300 ms)")
     ap.add_argument("--idle-s", type=float, default=5.0)
@@ -252,7 +253,14 @@ def main():
           f"rails mW " + ", ".join(f"{nm} {1e3 * v:.3f}" for nm, v in idle_W.items() if v is not None), flush=True)
 
     results = {}
-    hold = [a.hold_ms * 1e3] * nL
+    hold = [a.hold_ms * 1e3] * nL                                 # the warm-up run: one margin per core
+    wper = [None] * nL                                            # then per core: write time per event of its largest phase (ms)
+    scale = [1.0]                                                 # raised by 1.5 on every early release
+
+    def hold_of(l, n):                                            # a phase's margin from its own write, not the core's largest:
+        if wper[l] is None:                                       # a core's small check phases need no more than the floor
+            return hold[l]
+        return scale[0] * max(30e3, 1.5 * (1.0 + n * wper[l]) * 1e3 + 30e3)
     hold_native = a.hold_native_ms * 1e3 if a.hold_native_ms else None
     for pas in a.passes:
         held = pas == "held"
@@ -260,7 +268,7 @@ def main():
         i, redo, warm = 0, 0, held
         while i < a.runs:
             if held:
-                chip.hold_us = (hold_native or max(300e3, 4 * hold[0])) if native else list(hold)
+                chip.hold_us = (hold_native or max(300e3, 4 * hold[0])) if native else hold_of
             else:
                 chip.hold_us = None
             now_us = chip.chip_now_us()
@@ -304,22 +312,28 @@ def main():
                                chip_ms_by_core=[sum(d for d, p in zip(dev, ph) if p["core"] == l) for l in range(nL)],
                                slack_ms=min(slacks) / 1e3 if slacks else None, phases_timed=len(ph),
                                span_us=(min(p["release_us"] for p in ph), max(p["chip_us"] for p in ph)),
-                               hold_ms=[h / 1e3 for h in hold])
-                    for l in range(nL):                           # next run's margins from this run's writes
-                        ws = [(p["write_ms"] or 0) for p in ph if p["core"] == l]
-                        hold[l] = max(hold[l] if redo else 0, max(30e3, 1.5 * max(ws) * 1e3 + 30e3) if ws else hold[l])
+                               hold_ms=[round(hold_of(l, max([p["events"] for p in ph if p["core"] == l] or [0])) / 1e3, 1) for l in range(nL)],
+                               hold_rule=dict(write_us_per_event=[None if w is None else 1e3 * w for w in wper], scale=scale[0]))
+                    for l in range(nL):                           # next run's write rates from this run's largest write per core
+                        big = max((p for p in ph if p["core"] == l and p.get("events") and p.get("write_ms")),
+                                  key=lambda p: p["events"], default=None)
+                        if big is not None:
+                            w = big["write_ms"] / big["events"]
+                            wper[l] = max(wper[l] or 0.0, w) if redo else w
                 early = (row.get("slack_ms") is not None and row["slack_ms"] < a.min_slack_ms) or (row.get("lead_ms") is not None and row["lead_ms"] < 0)
                 if warm or early:                                 # the warm-up run sets the margins; an early release is redone
                     if early and not warm:
                         redo += 1
                         hold = [h * 1.5 for h in hold]
+                        scale[0] *= 1.5
                         if native:
                             hold_native = (hold_native or 300e3) * 1.5
                         print(f"{pas} run {i}: early release (slack {row.get('slack_ms')}, lead {row.get('lead_ms')} ms), redone with larger margins", flush=True)
                         if redo > 3 * a.runs:
                             raise RuntimeError("the releases keep coming early; raise --hold-ms")
                     else:
-                        print(f"{pas} warm-up: margins per core {[round(h / 1e3) for h in hold]} ms" + (f", image {hold_native / 1e3:.0f} ms" if native and hold_native else ""), flush=True)
+                        print(f"{pas} warm-up: " + (f"image margin {hold_native / 1e3:.0f} ms" if native and hold_native else
+                              "write per event (us) " + str([None if w is None else round(1e3 * w, 2) for w in wper])), flush=True)
                     warm = False
                     continue
                 s0, s1 = row["span_us"]

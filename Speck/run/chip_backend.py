@@ -80,7 +80,7 @@ class ChipBackend:
         self.routing = routing                        # host: the host forwards spikes; chip: the chip routes them
         self.stamp_us = stamp_us                      # diagnostic: stamp a phase's events stamp_us + stamp_step * i after a
         self.stamp_step = stamp_step                  # stopwatch reset (the sequencer releases them that far apart)
-        self.hold_us = hold_us                        # cost measurement: every send is stamped chip_now_us() + hold_us, with no
+        self.hold_us = hold_us                        # cost measurement: every send is stamped chip_now_us() + hold_us (or hold_us(l, n)), with no
         self.clock = clock                            #   stopwatch reset, so the sequencer holds the phase until the host's write
         self._last_stamp_host = None                  #   has landed and releases it whole (chip time = marker stamp - release);
                                                       #   clock: an object with latest() -> (stamp_us, host_time) or None, a second
@@ -377,7 +377,8 @@ class ChipBackend:
         self._n_sent = len(events)
         self._n_sent_by[l] = len(events)
         if events and self.hold_us:
-            hold = self.hold_us[l] if isinstance(self.hold_us, (list, tuple)) else self.hold_us   # per core or one value
+            hold = (self.hold_us(l, len(events)) if callable(self.hold_us)      # per phase (core, events), per core, or one value
+                    else self.hold_us[l] if isinstance(self.hold_us, (list, tuple)) else self.hold_us)
             R = self._release_stamp(hold)             # held by the sequencer until the stopwatch reaches R; no reset, so the
             self._release_by[l] = R                   # stamps of the whole run share one clock with the power monitor's
             self.inbuf.write(self._held_spikes(l, events, R))
