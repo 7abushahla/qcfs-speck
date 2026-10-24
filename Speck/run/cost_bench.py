@@ -89,6 +89,12 @@ class PowerLog:
         with self._lock:
             return self._latest
 
+    def clear(self):
+        """Forget every sample (after a stopwatch reset, the old stamps would alias the new ones)."""
+        with self._lock:
+            self.ts, self.ch, self.v, self.arr = [], [], [], []
+            self._latest = None
+
     def arrays(self):
         with self._lock:
             return (np.asarray(self.ts, dtype=float), np.asarray(self.ch), np.asarray(self.v, dtype=float),
@@ -172,6 +178,7 @@ def main():
     ap.add_argument("--tail-ms", type=float, default=150.0, help="energy: samples after the run's last stamp still charged to it")
     ap.add_argument("--rate", type=float, default=99.0, help="power monitor sampling rate (Hz); the kit accepts below 100")
     ap.add_argument("--quiet-ms", type=float, default=50.0, help="event-triggered: output silence that ends an image")
+    ap.add_argument("--stopwatch-reset-min", type=float, default=50.0, help="reset the chip's stopwatch between runs once it passes this many minutes (it is a 32-bit microsecond counter and wraps at 71.6)")
     ap.add_argument("--save-log", action="store_true", help="keep every phase record of every run (large)")
     ap.add_argument("--out-dir", default="results/cost/bench")
     ap.add_argument("--tag", default="")
@@ -240,6 +247,13 @@ def main():
                 chip.hold_us = (hold_native or max(300e3, 4 * hold[0])) if native else list(hold)
             else:
                 chip.hold_us = None
+            now_us = chip.chip_now_us()
+            if now_us is not None and now_us > a.stopwatch_reset_min * 60e6:
+                chip.sw.reset()                                   # between runs: nothing is in flight on either clock
+                chip._last_stamp_host, chip.book.last_stamp = None, None
+                power.clear()
+                time.sleep(0.3)
+                print(f"stopwatch reset at {now_us / 60e6:.1f} min", flush=True)
             t_a = time.perf_counter()
             if native:
                 out = r.run_native_free(img, a.T, quiet_s=a.quiet_ms / 1e3, single_release=held, timeout_s=60.0)

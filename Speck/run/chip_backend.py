@@ -438,7 +438,10 @@ class ChipBackend:
             self.sw.reset()
             self._last_stamp_host = None
             return int(hold)
-        return int(now + hold)
+        R = int(now + hold)
+        if R >= (1 << 32):                            # the stopwatch is a 32-bit microsecond counter (wraps at 71.6 min)
+            raise RuntimeError(f"release stamp {R} us exceeds the stopwatch's 32 bits; reset the stopwatch between runs")
+        return R
 
     def send_multi(self, items):
         """Several cores' events in one held write, all released together at one stamp (event-triggered execution of
