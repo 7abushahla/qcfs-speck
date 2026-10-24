@@ -36,15 +36,42 @@ def main():
         m = re.search(r"bench_test_(\w+?)_L(\d+)_s(\d+)_(\w+?)_T(\d+)_img(\d+)_n(\d+)", os.path.basename(f))
         if not m:
             continue
-        key = m.groups()
+        key = m.groups()[:6]                            # the run count is not part of the row (parts carry 25 each)
+        part = re.search(r"_(held\w*?)p(\d+)\.json$", os.path.basename(f))
+        if part:                                        # a row split into several processes (each under the stopwatch's limit)
+            if key not in docs:
+                d0 = dict(d); d0["passes"] = {}; d0["file"] = ""; docs[key] = d0
+            docs[key].setdefault("_parts", []).append(d)
+            docs[key]["file"] += (" + " if docs[key]["file"] else "") + os.path.basename(f)
+            continue
         if key in docs:
             docs[key]["passes"].update(d["passes"])
             docs[key]["file"] += " + " + os.path.basename(f)
         else:
             d["file"] = os.path.basename(f)
             docs[key] = d
+    for key, d in docs.items():                         # merge the parts' held rows into one held pass
+        parts = d.pop("_parts", None)
+        if not parts:
+            continue
+        rows = [r for p_ in parts for r in p_["passes"]["held"]["rows"]]
+        def msd(k):
+            v = [r[k] for r in rows if r.get(k) is not None]
+            if not v:
+                return None
+            m_ = sum(v) / len(v)
+            return dict(mean=m_, sd=(sum((x - m_) ** 2 for x in v) / (len(v) - 1)) ** 0.5 if len(v) > 1 else 0.0, n=len(v))
+        summ = dict(runs=len(rows), runs_exact=sum(r["mismatch"] == 0 for r in rows),
+                    runs_matching_reference=sum(r["prediction"] == r["reference_prediction"] for r in rows),
+                    chip_ms=msd("chip_ms"), chip_data_ms=msd("chip_data_ms"), chip_check_ms=msd("chip_check_ms"), fill_ms=msd("fill_ms"),
+                    power_mW=msd("power_mW"), energy_dyn_uJ=msd("energy_dyn_uJ"), energy_inf_uJ=msd("energy_inf_uJ"), sops=msd("sops"),
+                    readout_ms=msd("readout_ms"), min_slack_ms=min((r["slack_ms"] for r in rows if r.get("slack_ms") is not None), default=None),
+                    chip_ms_by_core=None)
+        d["passes"]["held"] = dict(summary=summ, rows=rows)
+        d["runs"] = len(rows)
+        d["idle_mW"] = sum(p_["idle_mW"] for p_ in parts) / len(parts)
     rows = []
-    for (arch, L, seed, sch, T, img, n), d in docs.items():
+    for (arch, L, seed, sch, T, img), d in docs.items():
         f = d["file"]
         h = d["passes"].get("held", {}).get("summary")
         fr = d["passes"].get("free", {}).get("summary")
