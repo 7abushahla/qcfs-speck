@@ -184,6 +184,7 @@ class ChipBackend:
         self._t0s = [None] * len(cores)
         self._n_sent_by, self._write_ms_by = [None] * len(cores), [None] * len(cores)
         self._release_by, self._slack_by = [None] * len(cores), [None] * len(cores)
+        self._hold_s_by = [0.0] * len(cores)          # the held phase's hold: its marker cannot arrive before the release
         self._seen = [None] * len(cores)              # poll_marker: (time the marker was seen, spikes pending then)
         time.sleep(0.5)
         self.registers_ok = self._check_registers()
@@ -376,9 +377,11 @@ class ChipBackend:
         self._t0s[l] = self._t0                       # per core, for phases of several cores in flight
         self._n_sent = len(events)
         self._n_sent_by[l] = len(events)
+        self._hold_s_by[l] = 0.0
         if events and self.hold_us:
             hold = (self.hold_us(l, len(events)) if callable(self.hold_us)      # per phase (core, events), per core, or one value
                     else self.hold_us[l] if isinstance(self.hold_us, (list, tuple)) else self.hold_us)
+            self._hold_s_by[l] = hold / 1e6
             R = self._release_stamp(hold)             # held by the sequencer until the stopwatch reaches R; no reset, so the
             self._release_by[l] = R                   # stamps of the whole run share one clock with the power monitor's
             self.inbuf.write(self._held_spikes(l, events, R))
@@ -491,7 +494,7 @@ class ChipBackend:
                 found = any(f == c.marker and x == 0 and y == 0 for f, x, y, _ in self._pending[l])
                 if found:
                     host_ms = 1e3 * (time.perf_counter() - t0)
-                elif time.perf_counter() - t0 > self.timeout:
+                elif time.perf_counter() - t0 > self.timeout + self._hold_s_by[l]:   # the timeout runs from the release
                     host_ms = None
                     break
             else:
