@@ -199,6 +199,9 @@ def main():
     ap.add_argument("--save-log", action="store_true", help="keep every phase record of every run (large)")
     ap.add_argument("--out-dir", default="results/cost/bench")
     ap.add_argument("--tag", default="")
+    ap.add_argument("--idle-after-ms", type=float, default=400.0,
+                    help="held pass, controlled schedules: idle the chip this long after each run's tail and add those samples to the "
+                         "run's baseline (the gaps between short phases leave too few samples outside the guard)")
     a = ap.parse_args()
 
     layers, imgs, labels, k, meta = load_layers(a.export)
@@ -337,12 +340,14 @@ def main():
                     warm = False
                     continue
                 s0, s1 = row["span_us"]
-                power.wait_past(s1 + a.tail_ms * 1e3)
+                tail_us, after_us = a.tail_ms * 1e3, (0.0 if native else a.idle_after_ms * 1e3)
+                power.wait_past(s1 + tail_us + after_us)
                 g = a.guard_ms * 1e3
                 if native:                                        # idle while the sequencer holds the image, before its release
                     b_lo, b_hi, wins = s0 - 0.8 * chip.hold_us, s0, [(s0, s1)]
-                else:                                             # idle between the run's phases (the host's turns)
-                    b_lo, b_hi, wins = s0, s1, [(p["release_us"], max(p["chip_us"], p.get("last_us") or p["chip_us"])) for p in ph]
+                else:                                             # idle between the run's phases (the host's turns) and after
+                    b_lo, b_hi = s0, s1 + tail_us + after_us      # the run's tail, in the same configured state
+                    wins = [(p["release_us"], max(p["chip_us"], p.get("last_us") or p["chip_us"])) for p in ph] + [(s1, s1 + tail_us)]
                 base, nb = power.baseline(b_lo, b_hi, wins, g)
                 base = {nm: (base[nm] if base[nm] is not None else idle_W[nm]) for nm in RAILS}
                 e, n = power.energy(s0, s1 + a.tail_ms * 1e3, base)
