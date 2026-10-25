@@ -1,4 +1,4 @@
-"""Rows of the manuscript's cost table (tab:cost) and its breakdown figure from Speck/run/cost_bench.py results.
+"""Rows of the manuscript's cost table (tab:cost) and its breakdown table (tab:breakdown) from Speck/run/cost_bench.py results.
 
 Per (schedule, T): the chip's time, power and dynamic energy per inference (held pass, mean +- sd over the runs),
 the kit's end-to-end time (free pass) and the host share, synaptic operations and energy per operation, exactness.
@@ -66,7 +66,7 @@ def main():
         summ = dict(runs=len(rows), runs_exact=sum(r["mismatch"] == 0 for r in rows),
                     runs_matching_reference=sum(r["prediction"] == r["reference_prediction"] for r in rows),
                     chip_ms=msd("chip_ms"), chip_data_ms=msd("chip_data_ms"), chip_check_ms=msd("chip_check_ms"), fill_ms=msd("fill_ms"),
-                    power_mW=msd("power_mW"), energy_dyn_uJ=msd("energy_dyn_uJ"), energy_inf_uJ=msd("energy_inf_uJ"), sops=msd("sops"),
+                    power_mW=msd("power_mW"), energy_dyn_uJ=msd("energy_dyn_uJ"), energy_inf_uJ=msd("energy_inf_uJ"), baseline_mW=msd("baseline_mW"), sops=msd("sops"),
                     readout_ms=msd("readout_ms"), min_slack_ms=min((r["slack_ms"] for r in rows if r.get("slack_ms") is not None), default=None),
                     chip_ms_by_core=None)
         d["passes"]["held"] = dict(summary=summ, rows=rows)
@@ -80,7 +80,7 @@ def main():
         row = dict(file=f, arch=arch, L=int(L), seed=int(seed), schedule=sch, T=int(T), image=int(img),
                    runs=d["runs"], idle_mW=d["idle_mW"],
                    chip_ms=h and h["chip_ms"], chip_data_ms=h and h.get("chip_data_ms"), chip_check_ms=h and h.get("chip_check_ms"),
-                   fill_ms=h and h.get("fill_ms"), power_mW=h and h["power_mW"], energy_dyn_uJ=h and h["energy_dyn_uJ"],
+                   fill_ms=h and h.get("fill_ms"), power_mW=h and h["power_mW"], energy_dyn_uJ=h and h["energy_dyn_uJ"], baseline_mW=h and h.get("baseline_mW"),
                    sops=(h or fr or {}).get("sops"), min_slack_ms=h and h.get("min_slack_ms"), chip_ms_by_core=h and h.get("chip_ms_by_core"),
                    e2e_ms=fr and fr["e2e_ms"], write_ms=fr and fr.get("write_ms"), readout_ms=(fr or h or {}).get("readout_ms"),
                    exact_held=h and f"{h['runs_exact']}/{h['runs']}", exact_free=fr and f"{fr['runs_exact']}/{fr['runs']}",
@@ -94,6 +94,10 @@ def main():
                 row["energy_inf_uJ"] = dict(mean=m, sd=sd, n=len(tot))
         if row["chip_ms"] and row["e2e_ms"]:
             row["host_ms"] = row["e2e_ms"]["mean"] - row["chip_ms"]["mean"]
+            b = (row["baseline_mW"] or {}).get("mean", d["idle_mW"])     # the idle chip through T_host (the run's own baseline)
+            if row.get("energy_inf_uJ"):                                # energy over the latency: E_inf + P_idle x T_host
+                row["energy_total_uJ"] = dict(mean=row["energy_inf_uJ"]["mean"] + b * row["host_ms"],
+                                              sd=(row["energy_inf_uJ"]["sd"] ** 2 + (b * (row["chip_ms"]["sd"] ** 2 + row["e2e_ms"]["sd"] ** 2) ** 0.5) ** 2) ** 0.5)
         if row["energy_dyn_uJ"] and row["sops"]:
             row["nJ_per_sop"] = 1e3 * row["energy_dyn_uJ"]["mean"] / row["sops"]["mean"]
         rows.append(row)
