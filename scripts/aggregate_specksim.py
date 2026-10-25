@@ -2,7 +2,9 @@
 
   python scripts/aggregate_specksim.py results/validate/campaign/sim [more dirs] [--json out.json]
 
-A cell is complete when its shards cover test images 0..9999 exactly once. Per cell: images, accuracy against the label,
+A cell is complete when its shards cover test images 0..9999 exactly once; VGG-16 event-triggered cells at L >= 16 use the
+first 2,000 test images only (the author's decision of 25 October 2026: those six cells run on images 0..1999 per seed),
+so they are complete on 0..1999 and images beyond 1999 are ignored. Per cell: images, accuracy against the label,
 decisions that differ from the schedule's reference (per-step control and event-triggered execution: the timestep SNN,
 reference_prediction_delivered_bias; completion: ANN_q, completion_vs_represented.prediction_represented), whether every
 image was exact against the run's own neuron-level reference, and the neuron-steps compared.
@@ -14,6 +16,12 @@ import re
 import sys
 
 N_TEST = 10000
+SUBSET = {("vgg16", "native"): (16, 2000)}         # (arch, schedule): (smallest L, images 0..n-1)
+
+
+def n_images(arch, L, sched):
+    lmin, n = SUBSET.get((arch, sched), (None, None))
+    return n if lmin is not None and L >= lmin else N_TEST
 PAT = re.compile(r"sim_test_(vgg\w+?)_L(\d+)_s(\d+)_(step|completion|native)_T(\d+)_(\d+)-(\d+)\.json$")
 
 
@@ -38,7 +46,7 @@ def main(argv):
             c["checked"] = c.get("checked", 0) + int(d["summary"].get("images_checked", len(d["images"])))
         c["neuron_steps"] += int(d["summary"]["neuron_steps_compared"]) if ae is not None else 0
         for idx, row in zip(d["meta"]["test_indices"], d["images"]):
-            if idx in c["covered"]:
+            if idx in c["covered"] or idx >= n_images(arch, L, sched):
                 continue
             c["covered"].add(idx); c["images"] += 1
             c["correct"] += int(row["prediction"] == row["label"])
@@ -46,7 +54,7 @@ def main(argv):
             c["differ"] += int(row["prediction"] != ref)
     rows = []
     for (arch, L, sched, seed), c in sorted(cells.items()):
-        complete = c["covered"] == set(range(N_TEST))
+        complete = c["covered"] == set(range(n_images(arch, L, sched)))
         rows.append(dict(arch=arch, L=L, schedule=sched, seed=c["seed"], images=c["images"], complete=complete,
                          accuracy=round(100 * c["correct"] / max(c["images"], 1), 2), differ=c["differ"],
                          all_exact=c["exact"], images_checked=c.get("checked", 0), neuron_steps=c["neuron_steps"]))
