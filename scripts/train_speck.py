@@ -482,6 +482,7 @@ def run(argv=None, loaders=None, log=print) -> dict:
             alt.update(test_acc=rec["test_acc"], test_acc_represented=rec.get("test_acc_represented"), ckpt=str(ckpt))
         else:
             model.load_state_dict(res["best"]["state"])        # its own theta_int buffers come with the state
+            model.to(device)                                   # snn_accuracy leaves the model on the CPU
             alt["test_acc"] = accuracy(model, loaders["test"], device)
             alt["thresholds"] = _thresholds(model)
             if not a.act_only:
