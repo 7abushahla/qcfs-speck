@@ -89,6 +89,13 @@ def parse(argv=None):
     ap.add_argument("--batch-size", type=int, default=128)
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--det", action="store_true", help="cudnn deterministic")
+    ap.add_argument("--clip-grad-norm", type=float, default=None,
+                    help="clip the global gradient norm at this value before every step (Pascanu et al. 2013); the "
+                         "epoch record carries the largest norm seen (grad_norm_max, logged for every run) and the "
+                         "number of clipped steps. Unset, nothing is scaled. Added after the L = 1 VGG-16 seed 44 "
+                         "run exploded at epoch 93 (every threshold of the first eleven layers jumped by four orders "
+                         "of magnitude in one epoch); the healthy regime of that run sits below a norm of 3 after "
+                         "epoch 2, with a single excursion to 43 in epoch 2 while the thresholds leave their start")
     ap.add_argument("--theta-quantile", type=float, default=1.0,
                     help="qat: |W| quantile placed at max_int; 1.0 = max|W|, no clipping (Jacob et al. 2018, the "
                          "ai8x default). Lower values clip the top weights and were found harmful (handoff, Section 4)")
@@ -211,16 +218,21 @@ def _epoch_state(model) -> dict:
 
 
 def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=print, guard=False,
-                 floor=1e-3, on_epoch=None) -> dict:
-    """on_epoch(curve) is called after every epoch with the curve so far (the caller flushes its record there)."""
+                 floor=1e-3, on_epoch=None, clip=None) -> dict:
+    """on_epoch(curve) is called after every epoch with the curve so far (the caller flushes its record there).
+    clip: the global gradient norm is clipped at this value before every step; None scales nothing. The norm is
+    measured either way (grad_norm_max in the curve); clip_grad_norm_ multiplies by exactly 1.0 when the norm is
+    under the ceiling, so an unclipped step is bit-identical to a run without the flag."""
     opt = torch.optim.SGD(param_groups(model, wd, guard), lr=lr, momentum=0.9)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(epochs, 1))
     best = dict(val=-1.0, epoch=-1, state=None)
     last = None
     curve = []
+    params = [p for p in model.parameters() if p.requires_grad]
     for ep in range(epochs):
         model.train()
         t0, tot, hit, n, loss_sum = time.time(), 0, 0, 0, 0.0
+        gmax, clipped = 0.0, 0
         for step, (x, y) in enumerate(loaders["train"]):
             if max_steps is not None and step >= max_steps:
                 break
@@ -229,6 +241,9 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
             loss = nn.functional.cross_entropy(out, y)
             opt.zero_grad(set_to_none=True)
             loss.backward()
+            gnorm = float(nn.utils.clip_grad_norm_(params, clip if clip is not None else float("inf")))
+            gmax = max(gmax, gnorm)
+            clipped += int(clip is not None and gnorm > clip)
             opt.step()
             if guard:
                 clamp_thresholds(model, floor)
@@ -240,12 +255,14 @@ def train_epochs(model, loaders, device, epochs, lr, wd, max_steps=None, log=pri
         sched.step()
         val = accuracy(model, loaders["val"], device)
         curve.append(dict(epoch=ep + 1, loss=loss_sum / max(n, 1), train_acc=100.0 * hit / max(n, 1), val_acc=val,
+                          grad_norm_max=round(gmax, 4), **({"clipped_steps": clipped} if clip is not None else {}),
                           **_epoch_state(model)))
         if on_epoch is not None:
             on_epoch(curve)                              # flushed before the line, so a crash cannot lose the epoch
         thr = curve[-1]["thresholds"]
         log(f"  epoch {ep + 1}/{epochs}  loss {curve[-1]['loss']:.4f}  train {curve[-1]['train_acc']:.2f}  "
-            f"val {val:.2f}  ({time.time() - t0:.0f}s)  thr {[round(t, 3) for t in thr]} neg {sum(t < 0 for t in thr)}")
+            f"val {val:.2f}  ({time.time() - t0:.0f}s)  gmax {gmax:.2f}" + (f" clipped {clipped}" if clip is not None else "")
+            + f"  thr {[round(t, 3) for t in thr]} neg {sum(t < 0 for t in thr)}")
         if val > best["val"]:
             best = dict(val=val, epoch=ep + 1, state={k: v.detach().clone() for k, v in model.state_dict().items()})
     if epochs:
@@ -433,7 +450,7 @@ def run(argv=None, loaders=None, log=print) -> dict:
         partial_path.write_text(json.dumps(dict(rec, curve=curve, status=status), indent=1))
 
     res = train_epochs(model, loaders, device, a.epochs, a.lr, a.wd, a.max_steps_per_epoch, log,
-                       guard=a.theta_guard, floor=a.theta_floor, on_epoch=flush)
+                       guard=a.theta_guard, floor=a.theta_floor, on_epoch=flush, clip=a.clip_grad_norm)
     # stage 1 keeps its best validation epoch; stage 2, a fine-tune whose cosine rate reaches zero at its last
     # epoch, keeps the last one (the best of 30 noisy validation scores picked epoch 2 of the unguarded L = 4 check)
     rec["selection"] = "last" if a.stage == "qat" else "best"
