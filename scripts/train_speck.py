@@ -104,6 +104,10 @@ def parse(argv=None):
     ap.add_argument("--theta-cap", type=int, default=None, help="qat: largest integer threshold allowed")
     ap.add_argument("--max-steps-per-epoch", type=int, default=None, help="probe runs only")
     ap.add_argument("--snn-T", type=int, default=None, help="qat: SNN evaluation horizon (default L; 0 skips)")
+    ap.add_argument("--save-best", action="store_true",
+                    help="qat: also save the best-validation epoch as <tag>.best.pth with its test and represented "
+                         "accuracy in the record (best_val_epoch), so one run reads both selection rules; the kept "
+                         "checkpoint stays the last epoch")
     ap.add_argument("--first-int8", action="store_true",
                     help="qat ablation: first-layer integers in +-127 (pixels delivered as repeated events, q events "
                          "of weight w per step) instead of the bit-plane bound 127 // 2^(k-1)")
@@ -471,6 +475,26 @@ def run(argv=None, loaders=None, log=print) -> dict:
         # evaluation only (the saved anchor keeps it); the SNN shell is rebuilt without normalization slots
         fold_norms(model)
         rec["test_snn_acc"] = snn_accuracy(model, a.mode, a.arch, a, loaders["test"], device)
+    if a.stage == "qat" and a.save_best and res["best"]["state"] is not None:
+        # the best-validation epoch beside the kept last epoch: one run answers both selection rules
+        alt = dict(epoch=res["best"]["epoch"], val_acc=res["best"]["val"])
+        if alt["epoch"] == best["epoch"]:
+            alt.update(test_acc=rec["test_acc"], test_acc_represented=rec.get("test_acc_represented"), ckpt=str(ckpt))
+        else:
+            model.load_state_dict(res["best"]["state"])        # its own theta_int buffers come with the state
+            alt["test_acc"] = accuracy(model, loaders["test"], device)
+            alt["thresholds"] = _thresholds(model)
+            if not a.act_only:
+                rep_b = represented_accuracy(model, loaders["test"], device, T=a.L, planes=not a.first_int8)
+                alt.update(test_acc_represented=rep_b["acc"], tied_fraction=rep_b["tied_fraction"])
+            alt_ckpt = out_dir / f"{tag}.best.pth"
+            torch.save(dict(state_dict=model.state_dict(), record=dict(alt, selection="best", tag=tag)), alt_ckpt)
+            alt["ckpt"] = str(alt_ckpt)
+            model.load_state_dict(best["state"])
+        rec["best_val_epoch"] = alt
+        log(f"[{tag}] best-val epoch {alt['epoch']}: val {alt['val_acc']:.2f}, test {alt['test_acc']:.2f}"
+            + (f", represented {alt['test_acc_represented']:.2f}" if alt.get("test_acc_represented") is not None else "")
+            + f" (kept epoch {best['epoch']}: test {rec['test_acc']:.2f})")
     rec["status"] = "done"
     record_path.write_text(json.dumps(rec, indent=1))
     partial_path.unlink(missing_ok=True)
