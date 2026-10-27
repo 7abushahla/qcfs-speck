@@ -9,10 +9,14 @@ LOG=$OUT/campaign.log; mkdir -p "$OUT"
 while read -r exp L schedule start n extra; do
   [ -z "$exp" ] && continue
   tag="${schedule}"; t0=$(date +%s)
+  stem=$(basename "$exp" .pt)
+  if ls "$OUT"/chip_${stem}_${schedule}_T${L}_${start}-$((start+n))*.json 2>/dev/null | grep -qv "_log.json"; then
+    echo "$(date +%F_%T) skip (exists) $exp T=$L $schedule $start+$n" | tee -a "$LOG"; continue
+  fi
   if ! "$PY" Speck/run/chip_run.py "$exp" --T "$L" --schedule "$schedule" $extra --n "$n" --start "$start" --reset config --out-dir "$OUT" > "$OUT/last_shard.log" 2>&1; then
     echo "$(date +%F_%T) FAIL (exit) $exp T=$L $schedule $start+$n" | tee -a "$LOG"; tail -n 5 "$OUT/last_shard.log" | tee -a "$LOG"; exit 1
   fi
-  f=$(ls -t "$OUT"/chip_*_${schedule}_T${L}_${start}-$((start+n))*.json 2>/dev/null | grep -v "_log.json" | head -1)
+  f=$(ls -t "$OUT"/chip_${stem}_${schedule}_T${L}_${start}-$((start+n))*.json 2>/dev/null | grep -v "_log.json" | head -1)
   s=$("$PY" - "$f" "$schedule" <<'PYEOF'
 import json, sys
 d = json.load(open(sys.argv[1])); s = d["summary"]; sched = sys.argv[2]
