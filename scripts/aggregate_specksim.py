@@ -2,9 +2,8 @@
 
   python scripts/aggregate_specksim.py results/validate/campaign/sim [more dirs] [--json out.json]
 
-A cell is complete when its shards cover test images 0..9999 exactly once; VGG-16 event-triggered cells at L >= 16 use the
-first 2,000 test images only (the author's decision of 25 October 2026: those six cells run on images 0..1999 per seed),
-so they are complete on 0..1999 and images beyond 1999 are ignored. Per cell: images, accuracy against the label,
+A cell is complete when its shards cover test images 0..9999 exactly once (every cell since 29 October 2026; the
+VGG-16 event-triggered cells at L >= 16 ran on images 0..1999 first and were completed on the full set by job 44010). Per cell: images, accuracy against the label,
 decisions that differ from the schedule's reference (per-step control and event-triggered execution: the timestep SNN,
 reference_prediction_delivered_bias; completion: ANN_q, completion_vs_represented.prediction_represented), whether every
 image was exact against the run's own neuron-level reference, and the neuron-steps compared.
@@ -16,7 +15,8 @@ import re
 import sys
 
 N_TEST = 10000
-SUBSET = {("vgg16", "native"): (16, 2000)}         # (arch, schedule): (smallest L, images 0..n-1)
+SUBSET = {}   # none since 29 October 2026: the six VGG-16 event-triggered cells at L = 16 and 32 were completed on
+              # the full test set (job 44010); a cell (arch, schedule): (smallest L, n) here would count only images 0..n-1
 
 
 def n_images(arch, L, sched):
