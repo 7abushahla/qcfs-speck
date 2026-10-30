@@ -24,32 +24,21 @@ Converting artificial neural networks (ANNs) into spiking neural networks (SNNs)
 
 ```text
 qcfs-speck/
-├── QCFS/              QCFS training (IF activation, ResNet-18 and VGG-16 models, seed sweep runner)
-├── QCFSActQ/          the matched activation quantizer (ActQ) and its builders; same sweep runner
-├── common/            shared model factory, canonical ANN-to-SNN pipeline, CIFAR-10 loaders
-├── Speck/             deployment side
-│   ├── deploy/        integer mapping, bias frames, input encoding, calibration, integer reference
-│   ├── run/           the schedule runner, Specksim and Speck2f backends, exactness checks, cost bench
-│   ├── setup_env.sh   builds the deployment environment (Speck/.venv)
-│   └── README.md      the Speck toolchain (sinabs, samna, Specksim) and its pitfalls
-├── scripts/
-│   ├── train_speck.py           two-stage training of the Speck networks (VGG-9, VGG-16)
-│   ├── make_sweep.py            generates launchers for a training grid
-│   ├── aggregate_sweep.py       mean and std over seeds for the identity tables
-│   ├── aggregate_specksim.py    one row per (network, L, schedule) from the Specksim shards
-│   ├── aggregate_cost.py        the cost and breakdown tables from the Speck2f benchmark
-│   └── verify_*.py              QCFS and ActQ alignment and SNN equivalence checks
-├── sweeps/            generated launchers and the Speck2f campaign plans (sweeps/kit/)
-├── results/           measured results used in the paper (JSON; checkpoints are not committed)
-├── tests/             unit tests (python -m pytest tests/ -q)
-├── data/              CIFAR-10 (gitignored) and the fixed calibration and validation subset indices
-├── docs/              the arm-and-check token construction (docs/arm-and-check-tokens.pdf)
-├── figs/              figures used in this README
-├── environment.yml            training environment, conda route
-└── requirements-train.txt     training environment, pip route
+├── QCFS/              QCFS training: models, IF activation, seed sweeps
+├── QCFSActQ/          the matched activation quantizer (ActQ) and its sweeps
+├── common/            model factory, ANN-to-SNN pipeline, CIFAR-10 loaders
+├── Speck/             deployment: integer mapping (deploy/), schedule runner and
+│                      Specksim/Speck2f backends (run/), environment (setup_env.sh)
+├── scripts/           training (train_speck.py), sweep generation, aggregation, checks
+├── sweeps/            generated launchers and the Speck2f campaign plans
+├── results/           measured results used in the paper (JSON)
+├── tests/             unit tests
+├── data/              CIFAR-10 (gitignored) and fixed subset indices
+├── docs/              the arm-and-check token construction (PDF)
+└── figs/              README figures
 ```
 
-Per-seed training records are committed under `QCFS/sweep-results/`, `QCFSActQ/sweep-results/` and `results/train*/`. Checkpoints (`.pth`) and exports (`.pt`) are not.
+Training records are committed as JSON; checkpoints and exports are not.
 
 ---
 
