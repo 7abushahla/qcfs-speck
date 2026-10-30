@@ -12,8 +12,6 @@ data/cifar10/
 .venv-*/
 Speck/.venv/
 
-# SLURM logs (the generated launchers write to logs/slurm/)
-logs/slurm/*.out
 slurm-*.out
 
 # Python
