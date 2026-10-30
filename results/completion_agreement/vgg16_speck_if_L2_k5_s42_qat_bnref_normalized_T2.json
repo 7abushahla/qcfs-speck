@@ -1,0 +1,43 @@
+{
+ "completion_vs_represented": 0,
+ "step_vs_ordinary": 0,
+ "completion_saturated": 0,
+ "step_saturated": 0,
+ "ties_represented": 0,
+ "ties_completion": 0,
+ "n": 500,
+ "acc_represented": 94.8,
+ "acc_ordinary": 94.0,
+ "acc_completion": 94.8,
+ "acc_step": 94.0,
+ "checkpoint": "results/s2-L2-lr005-N30/vgg16_speck_if_L2_k5_s42_qat_bnref.pth",
+ "T": 2,
+ "normalized": true,
+ "cal_n": 250,
+ "threshold_changes": [
+  {
+   "layer": "conv11",
+   "theta": 5880,
+   "new": 3016,
+   "max_abs_k": 65
+  },
+  {
+   "layer": "fc1",
+   "theta": 15286,
+   "new": 7210,
+   "max_abs_k": 60
+  },
+  {
+   "layer": "fc2",
+   "theta": 9626,
+   "new": 6920,
+   "max_abs_k": 91
+  },
+  {
+   "layer": "fc3",
+   "theta": 1602,
+   "new": 1426,
+   "max_abs_k": 53
+  }
+ ]
+}

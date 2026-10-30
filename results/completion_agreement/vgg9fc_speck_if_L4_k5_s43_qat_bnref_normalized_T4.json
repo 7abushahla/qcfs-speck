@@ -1,0 +1,18 @@
+{
+ "completion_vs_represented": 0,
+ "step_vs_ordinary": 0,
+ "completion_saturated": 0,
+ "step_saturated": 0,
+ "ties_represented": 0,
+ "ties_completion": 0,
+ "n": 1000,
+ "acc_represented": 84.5,
+ "acc_ordinary": 82.6,
+ "acc_completion": 84.5,
+ "acc_step": 82.6,
+ "checkpoint": "results/stage2/vgg9fc_speck_if_L4_k5_s43_qat_bnref.pth",
+ "T": 4,
+ "normalized": true,
+ "cal_n": 250,
+ "threshold_changes": []
+}
