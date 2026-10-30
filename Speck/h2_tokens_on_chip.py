@@ -2,7 +2,7 @@
 
 Same layer, inputs and reference as the Specksim probe (seed 1): one Conv2d(2->4, 3x3, padding 0) into IAF,
 input 6x6, output 4x4, theta = 10, T = 4 steps of 30 events, B = 100, armed start at theta/2 - B = -95.
-Proof and the Specksim result: docs/arm-and-check-tokens.pdf.
+Proof: Appendix B of the paper.
 
 Input channels: 0, 1 data (the probe's signed weights); 2 check (all +B kernel); 3 re-arm (all -B kernel);
 4 flush (all-zero kernel). Tokens are lattice frames of spacing 3, so every neuron is touched exactly once per

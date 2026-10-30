@@ -1,7 +1,7 @@
 """Token offsets per layer from the integer reference, and the budget rule for the integer threshold.
 
 For every layer the arm-and-check offset must exceed v(t-1) + P(t) - Theta on every neuron and step, P being the
-positive-only contributions of the step (docs/arm-and-check-tokens.pdf). B_cal is that maximum over the calibration
+positive-only contributions of the step (Appendix B of the paper). B_cal is that maximum over the calibration
 images plus one, B adds the margin max(2, ceil(0.1 B_cal)), and the synaptic regime needs B <= 127. B_static is the
 weight-only bound of the lemma, with the per-feature integer bias in it: P_max is the largest positive drive of a
 feature, amp times its positive kernel sum plus max(b_f, 0), and N_min the most negative, amp times its negative kernel

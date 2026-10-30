@@ -1,6 +1,6 @@
 """H1: short checks of the Speck2f neuron rule on the physical dev kit, one small layer at a time.
 
-Proof and the properties P1 to P4: docs/arm-and-check-tokens.pdf.
+Proof and the properties P1 to P4: Appendix B of the paper.
 
 Every check configures core 0 with one 1x1 convolution: two input channels (channel 0 carries the test weight,
 channel 1 has weight 0 and carries the push event), one feature, a 2x2 map. The neuron under test is (0, 0);

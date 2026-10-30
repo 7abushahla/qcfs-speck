@@ -1,7 +1,7 @@
 """The compact QCFS fixture under arm-and-check tokens: S1 (offsets, placement), S3 (Specksim, layer by layer),
 S2 (native Specksim) and H3 (the Speck2f dev kit, scheme A with host-timed frames and a certificate).
 
-Proof: docs/arm-and-check-tokens.pdf (notation of Bu et al.: m, v, s, x, theta; chip state u).
+Proof: Appendix B of the paper (notation of Bu et al.: m, v, s, x, theta; chip state u).
 
 Fixture: Speck/fixtures/compact_qcfs_seed_29.pth (untrained, L = 4, theta = 8, integer weights in +-2):
 conv0 3->2, 3x3, stride 4, pad 1 (32x32 -> 8x8); conv1 2->2, 3x3, stride 2, pad 1 (8x8 -> 4x4); fc 32->10 as a 4x4

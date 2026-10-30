@@ -34,7 +34,6 @@ qcfs-speck/
 ├── results/           measured results used in the paper (JSON)
 ├── tests/             unit tests
 ├── data/              CIFAR-10 (gitignored) and fixed subset indices
-├── docs/              the arm-and-check token construction (PDF)
 └── figs/              README figures
 ```
 
