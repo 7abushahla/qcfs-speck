@@ -2,7 +2,7 @@
 
 _Hamza A. Abushahla, Dr. Mohamed I. AlHajri, and Dr. Yahya Zweiri_
 
-This repository contains the code, launchers and measured results for the paper "Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution", in preparation for the Neuro-Inspired Computational Elements Conference (NICE 2027).
+This repository contains the code, configurations and measured results for the paper "Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution", submitted to the Neuro-Inspired Computational Elements Conference (NICE 2027).
 
 <div align="center">
   <img src="figs/overview.png" width="100%" alt="Overview of the proposed low-T conversion framework" />
@@ -11,12 +11,12 @@ This repository contains the code, launchers and measured results for the paper 
 
 ## 📌 Overview
 
-Deploying artificial neural networks (ANNs) as spiking neural networks (SNNs) on neuromorphic processors requires matching both numerical precision and neural execution behavior. This work connects quantization-aware ANN-to-SNN conversion to event-triggered execution, using SynSense Speck as the experimental platform, on CIFAR-10.
+Converting artificial neural networks (ANNs) into spiking neural networks (SNNs) offers a route to low-power neuromorphic inference, but hardware deployment requires integer-compatible weights, thresholds and membrane states, and event-triggered processors lack the algorithmic timesteps that conversion methods assume. This work presents a low-timestep conversion framework that combines **quantization-aware training (QAT)**, **integer mapping** and **controlled execution** on the **SynSense Speck** processor, evaluated on CIFAR-10. The main contributions are:
 
-- **Training basis.** Quantization clip-floor-shift (QCFS) activations are combined with weight quantization-aware training. A matched activation-quantizer correspondence supplies the training basis: matched ResNet-18 and VGG-16 runs produce identical mean accuracy and standard deviation across the two activation implementations and their converted SNNs (`results/rung1/`).
-- **Integer mapping.** The trained parameters map to integer synaptic increments, thresholds and membrane states in Speck's format.
-- **Controlled execution.** Control events establish accumulation and firing boundaries on the event-triggered processor (proof of the token construction in [`docs/arm-and-check-tokens.pdf`](docs/arm-and-check-tokens.pdf)). Per-step control preserves the ordinary converted SNN, while layerwise completion recovers the represented quantized ANN under the stated ordering and state-range conditions.
-- **Deployment evaluation.** The model is followed through integer mapping, simulation (Specksim) and hardware (Speck2f development kit), comparing native execution with both controlled schedules in accuracy, latency and energy.
+- We establish QCFS as activation-only QAT under matched training conditions and develop hardware-aware joint QAT with integer mappings for weights, biases, thresholds and membrane states on Speck.
+- We introduce a controlled execution protocol that establishes algorithmic timesteps on event-triggered processors and removes unevenness error using standard IF neurons, preserving quantized ANN accuracy under ordering and membrane-range conditions.
+- Converted VGG-16 reaches **91%** accuracy at one timestep and **95%** at four. For VGG-16 and ResNet-18, the protocol achieves almost identical accuracy with **94.1%** fewer timesteps than ordinary conversion, without changing the trained models.
+- On Speck, VGG-9 under layerwise completion reaches accuracy comparable to native event-triggered execution with **86%** lower chip inference time, **67%** lower power and **95%** lower chip energy.
 
 ---
 
@@ -24,34 +24,40 @@ Deploying artificial neural networks (ANNs) as spiking neural networks (SNNs) on
 
 ```text
 qcfs-speck/
-├── QCFS/            QCFS training (IF activation, models, sweep runner sweep_seeds.py)
-├── QCFSActQ/      the independent QAT module QCFSActQ and its matched builders
-├── common/          shared factory, canonical ANN-to-SNN pipeline, CIFAR-10 loaders
-├── Speck/    Speck deployment: sinabs, samna and Specksim env, arm-and-check fixture, cost runs
+├── QCFS/              QCFS training (IF activation, ResNet-18 and VGG-16 models, seed sweep runner)
+├── QCFSActQ/          the matched activation quantizer (ActQ) and its builders; same sweep runner
+├── common/            shared model factory, canonical ANN-to-SNN pipeline, CIFAR-10 loaders
+├── Speck/             deployment side
+│   ├── deploy/        integer mapping, bias frames, input encoding, calibration, integer reference
+│   ├── run/           the schedule runner, Specksim and Speck2f backends, exactness checks, cost bench
+│   ├── setup_env.sh   builds the deployment environment (Speck/.venv)
+│   └── README.md      the Speck toolchain (sinabs, samna, Specksim) and its pitfalls
 ├── scripts/
-│   ├── make_sweep.py        generates SLURM launchers for a training grid
-│   ├── check_imports.py     environment check
-│   ├── cluster/             setup-env.sh, stage-data.sh, verify_gpu.sh
-│   ├── aggregate_sweep.py   mean and std over seeds
-│   └── verify_*.py          QCFS and QCFSActQ alignment and SNN equivalence checks
-├── sweeps/          generated launchers (one folder per sweep, with submit_all.sh)
-├── results/         aggregated results; rung1/ holds the measured identity tables
-├── tests/           unit tests (python -m pytest tests/ -q)
-├── data/            CIFAR-10 (gitignored) and the fixed subset index files
-├── docs/            cluster guide, arm-and-check token proof, HANDOFF.md
-├── environment.yml          training env, conda route
-└── requirements-train.txt   training env, pip route
+│   ├── train_speck.py           two-stage training of the Speck networks (VGG-9, VGG-16)
+│   ├── make_sweep.py            generates launchers for a training grid
+│   ├── aggregate_sweep.py       mean and std over seeds for the identity tables
+│   ├── aggregate_specksim.py    one row per (network, L, schedule) from the Specksim shards
+│   ├── aggregate_cost.py        the cost and breakdown tables from the Speck2f benchmark
+│   └── verify_*.py              QCFS and ActQ alignment and SNN equivalence checks
+├── sweeps/            generated launchers and the Speck2f campaign plans (sweeps/kit/)
+├── results/           measured results used in the paper (JSON; checkpoints are not committed)
+├── tests/             unit tests (python -m pytest tests/ -q)
+├── data/              CIFAR-10 (gitignored) and the fixed calibration and validation subset indices
+├── docs/              the arm-and-check token construction (docs/arm-and-check-tokens.pdf)
+├── figs/              figures used in this README
+├── environment.yml            training environment, conda route
+└── requirements-train.txt     training environment, pip route
 ```
 
-Per-seed results are JSON files under `QCFS/sweep-results/` and `QCFSActQ/sweep-results/` and are committed. Checkpoints are not.
+Per-seed training records are committed under `QCFS/sweep-results/`, `QCFSActQ/sweep-results/` and `results/train*/`. Checkpoints (`.pth`) and exports (`.pt`) are not.
 
 ---
 
 ## 1) Environment Setup
 
-Two environments, one per side of the pipeline.
+Two environments, one per side of the pipeline. Training needs a CUDA GPU; deployment runs on the CPU and, for the hardware results, a Speck2f development kit over USB.
 
-### Training (SLURM cluster, CUDA 12.8)
+### Training
 
 ```bash
 conda env create -f environment.yml
@@ -60,40 +66,112 @@ python scripts/check_imports.py       # prints "imports ok"
 python -m pytest tests/ -q
 ```
 
-On the cluster use `bash scripts/cluster/setup-env.sh` instead, which builds the same env on the login node and asserts the CUDA 12.8 build of torch before anything is queued. See [`docs/cluster.md`](docs/cluster.md).
+The pip route is a fresh Python 3.12 environment with PyTorch from the index matching your CUDA driver, then `pip install -r requirements-train.txt`. The versions pinned there are the ones the paper's results were trained with.
 
-### Deployment (Speck, Linux primary, macOS for Specksim only)
+CIFAR-10 is downloaded into `data/cifar10` on first use (torchvision); set `CIFAR10_ROOT` to point elsewhere.
+
+### Deployment (Specksim and the Speck2f kit)
 
 ```bash
-bash Speck/setup_env.sh                       # Speck/.venv, Python 3.11, uv
+bash Speck/setup_env.sh                       # Speck/.venv, Python 3.11
 Speck/.venv/bin/python Speck/verify_env.py
-Speck/.venv/bin/python Speck/fixture_tokens.py reference   # token offsets 54, 34, 98
 ```
 
-sinabs 3.1.3 and spikingjelly are installed from git at pinned commits; samna 0.48.6 (with Specksim) comes from SynSense's registry. [`Speck/README.md`](Speck/README.md) covers the toolchain and its pitfalls.
+This installs sinabs 3.1.3 and samna 0.48.6 (which includes the Specksim simulator) at pinned versions. Specksim runs on Linux and macOS; the kit driver needs Linux. See [`Speck/README.md`](Speck/README.md).
 
 ---
 
-## 2) Training on the Cluster
+## 2) Training
+
+All commands run from the repository root in the training environment.
+
+### 2.1 QCFS–QAT equivalence (ResNet-18 and VGG-16, Table I)
+
+The identity experiment trains the same network twice, once with the QCFS activation and once with the matched quantizer ActQ, from identical initialization and data order with deterministic kernels:
 
 ```bash
-bash scripts/cluster/stage-data.sh          # CIFAR-10 into data/cifar10 (login node)
-sbatch scripts/cluster/verify_gpu.sh        # one-batch check on a GPU node
-
-python scripts/make_sweep.py --methods QCFS,QCFSActQ --archs vgg16 \
-    --Ls 3,15,255 --seeds 42,43,44 --name vgg16-paired
-bash sweeps/vgg16-paired/submit_all.sh      # one GPU per arm
-
-python scripts/aggregate_sweep.py --arch vgg16
+python QCFS/sweep_seeds.py     --arch resnet18 --L 15 --seeds 42,43,44 --epochs 300 --batch-size 300 --lr 0.1 --wd 0.0005 --det
+python QCFSActQ/sweep_seeds.py --arch resnet18 --L 15 --seeds 42,43,44 --epochs 300 --batch-size 300 --lr 0.1 --wd 0.0005 --det
+python scripts/aggregate_sweep.py --arch resnet18
 ```
 
-Every launcher is generated from one template, so the arms of a sweep cannot drift apart in a flag. Jobs skip finished arms on resubmission. The defaults are those of the matched identity results: 300 epochs, batch 300, SGD at 0.1 with cosine decay, weight decay 5e-4, deterministic mode.
+`--arch vgg16` and `--L 3,15,255` give the other rows. Each run evaluates the ANN and the converted SNN at several horizons and under layerwise completion.
+
+### 2.2 Two-stage QAT for Speck (VGG-9 and VGG-16, Tables II to IV)
+
+Stage 1 trains QCFS from random initialization at the target `L` with FP32 weights and batch normalization. Stage 2 folds batch normalization, chooses each layer's even integer threshold from its weights, switches the threshold-tied INT8 weight quantizer on and fine-tunes:
+
+```bash
+# stage 1: activation-only QCFS, 5-bit input, 300 epochs (lr 0.05 at L = 2)
+python scripts/train_speck.py --arch vgg9fc_speck --mode if --L 8 --k 5 --seed 42 \
+    --stage float --act qcfs --norm bn --epochs 300 --batch-size 300 --lr 0.1 --wd 0.0005 --det
+
+# stage 2: joint weight-and-activation QAT from the stage-1 checkpoint, 30 epochs
+python scripts/train_speck.py --arch vgg9fc_speck --mode if --L 8 --k 5 --seed 42 \
+    --stage qat --init-from results/train/vgg9fc_speck_if_L8_k5_s42_float.pth \
+    --epochs 30 --batch-size 300 --lr 0.003 --wd 0.0005 --det
+```
+
+`--arch vgg16_speck` trains the VGG-16 variant. Horizons used in the paper: `L` in {1, 2, 4, 8, 16, 32}, seeds 42, 43 and 44. Each run writes `<out-dir>/<arch>_<mode>_L<L>_k<k>_s<seed>_<stage>.{pth,json}`; the JSON record holds every epoch, the thresholds and the test evaluation.
+
+### 2.3 Running a grid
+
+`scripts/make_sweep.py` generates one launcher per arm of a grid (method × architecture × L × seed) from a single template, so arms cannot drift apart in a flag:
+
+```bash
+python scripts/make_sweep.py --methods QCFS,QCFSActQ --archs vgg16 --Ls 3,15,255 --seeds 42,43,44 --name vgg16-paired
+```
+
+The generated scripts under `sweeps/<name>/` are plain shell scripts with an SBATCH header. On a Slurm cluster, edit the header for your account and partition and submit them with `sbatch`; on a single machine, run them with `bash`, one at a time.
 
 ---
 
-## 3) Deployment on Speck
+## 3) Export and Specksim Evaluation
 
-Specksim and dev-kit runners for the two chip-shaped networks are added in Milestones M3 to M7 of the implementation plan. The fixture runs in [`Speck/`](Speck/) are the arm-and-check prototype they generalize.
+A stage-2 checkpoint is exported once to its integer layers and the test images in the input encoding. The export runs in the training environment; everything after it runs in the deployment environment.
+
+```bash
+python Speck/run/export_layers.py results/train/vgg9fc_speck_if_L8_k5_s42_qat.pth \
+    results/validate/campaign/test_vgg9fc_L8_s42.pt --n 10000
+```
+
+Specksim runs a network under one of three schedules at `T = L`: `native` (event-triggered, no control), `step` (per-step control) and `completion` (layerwise completion). Every image is checked against the integer reference neuron by neuron and step by step, and completion decisions against the quantized ANN:
+
+```bash
+Speck/.venv/bin/python Speck/run/validate_pool.py results/validate/campaign/test_vgg9fc_L8_s42.pt \
+    --T 8 --schedule completion --workers 6 --out-dir results/validate/campaign/sim \
+    --shards 0:100 100:100 200:100          # offset:count per shard; existing shards are skipped
+Speck/.venv/bin/python scripts/aggregate_specksim.py results/validate/campaign/sim
+```
+
+Each shard file records, per image, the decision, the reference decision, the neuron-steps that differ, and any clamp or ceiling events. The aggregation prints one row per (network, L, schedule) with accuracy and exactness.
+
+---
+
+## 4) Speck2f Hardware
+
+With the kit connected, the same runner drives the chip. The host supplies the input events, the bias frames and the threshold writes; a marker feature in every core signals the end of each phase.
+
+```bash
+# accuracy and exactness on the kit, in shards of 100 test images
+Speck/.venv/bin/python Speck/run/chip_run.py results/validate/campaign/test_vgg9fc_L8_s42.pt \
+    --T 8 --schedule completion --n 100 --start 0 --reset config --out-dir results/exec/campaign
+
+# chip time, power and energy per inference (100 runs of one image per schedule and T)
+Speck/.venv/bin/python Speck/run/cost_bench.py results/validate/campaign/test_vgg9fc_L8_s42.pt --T 8 --schedule completion
+python scripts/aggregate_cost.py results/cost/bench --latex
+```
+
+`sweeps/kit/make_plan.py` writes a shard list for a whole campaign and `sweeps/kit/run_plan.sh` runs it, skipping finished shards and stopping at the first shard that is not exact. Power is read from the kit's monitor on the chip's own clock; the measured rows are under `results/cost/`.
+
+---
+
+## 5) Results
+
+- `results/rung1/`: the QCFS–ActQ identity tables (Table I).
+- `QCFS/sweep-results/`, `QCFSActQ/sweep-results/`, `results/train*/`: per-seed training records.
+- `results/validate/`: Specksim and Speck2f campaign summaries (Table II).
+- `results/cost/`: the Speck2f cost benchmark (Tables III and IV).
 
 ---
 
