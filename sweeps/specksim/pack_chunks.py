@@ -3,7 +3,7 @@ Event-triggered cells at L = 16 and 32 keep only shards with offset < SUBSET (th
 Rates are wall seconds per image per worker, measured on hpc6a (timer x 1.3 for the per-image reference work).
 Writes sweeps/specksim/jobs/hpcA{i:02d}.sh (pools side by side) and prints the plan; --write also writes the files."""
 import os, re, sys, glob, collections
-os.chdir("/shared/b00090279/qcfs-speck")
+os.chdir("<repo>")
 N, SUBSET, WORKERS = 15, 2000, 90
 RATE = {("16", "completion"): 97, ("16", "step"): 97, ("16", "native"): 144,
         ("32", "completion"): 195, ("32", "step"): 205, ("32", "native"): 300}
@@ -65,8 +65,8 @@ for i, b in enumerate(bins):
                          f"/home/b00090279/specksim-venv/bin/python Speck/run/validate_pool.py {k[0]} --T {k[1]} --schedule {k[2]} "
                          f"--workers {w[k]} --out-dir results/validate/campaign/sim --shards {shards} --fast > logs/specksim/{name}-{tag}.log 2>&1 &")
         open(f"sweeps/specksim/jobs/{name}.sh", "w").write(
-            "#!/bin/bash\n# chunk of the hpcA array (pack_chunks.py); run by hpcA_array.sh\nset -u\ncd /shared/b00090279/qcfs-speck\n"
-            "export CIFAR10_ROOT=/shared/b00090279/qcfs-speck/data/cifar10 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
+            "#!/bin/bash\n# chunk of the hpcA array (pack_chunks.py); run by hpcA_array.sh\nset -u\ncd <repo>\n"
+            "export CIFAR10_ROOT=<repo>/data/cifar10 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
             "mkdir -p results/validate/campaign/sim logs/specksim\n" + "\n".join(pools) + "\nwait\necho done " + name + "\n")
         for u in b:
             open(f"sweeps/specksim/claims/{u[1]}", "w").write(f"{name}\n")

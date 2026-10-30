@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --account=acc-mialhajri
+#SBATCH --account=<account>
 #SBATCH --partition=gpu
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -20,7 +20,7 @@
 set -u
 
 ENV="qcfs-speck"
-source "/opt/miniconda/etc/profile.d/conda.sh"
+source "<conda>/etc/profile.d/conda.sh"
 conda activate "$ENV"
 [[ "$CONDA_PREFIX" == "$ENV" || "$(basename "$CONDA_PREFIX")" == "$ENV" ]] || {
     echo "[NO] conda env '$ENV' not active (CONDA_PREFIX=$CONDA_PREFIX)"; exit 1; }
@@ -40,12 +40,12 @@ ENV_PY="$CONDA_PREFIX/bin/python"
 export CIFAR10_ROOT="$REPO_ROOT/data/cifar10"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 export PYTHONUNBUFFERED=1
-# TMPDIR defaults to the node's root EBS volume, measured at 11.7 MB/s (docs/cluster.md).
+# TMPDIR defaults to the node's root EBS volume, measured at 11.7 MB/s .
 export TMPDIR="/scratch/$USER/tmp"
 mkdir -p "$TMPDIR"
 
 [[ -f "$CIFAR10_ROOT/cifar-10-batches-py/test_batch" ]] || {
-    echo "[FATAL] CIFAR-10 missing under $CIFAR10_ROOT; run scripts/cluster/stage-data.sh on the login node"; exit 1; }
+    echo "[FATAL] CIFAR-10 missing under $CIFAR10_ROOT; fetch CIFAR-10 into it on the login node"; exit 1; }
 
 # A real cuDNN convolution, not an import: an env that is wrong for this node imports fine and dies hours in.
 "$ENV_PY" -c "

@@ -1,4 +1,4 @@
-# Training environment (cluster), installed by scripts/cluster/setup-env.sh AFTER torch and
+# Training environment, installed AFTER torch and
 # torchvision, which come from the PyTorch cu128 index:
 #   pip install --index-url https://download.pytorch.org/whl/cu128 torch==2.10.0 torchvision==0.25.0
 #   pip install -r requirements-train.txt

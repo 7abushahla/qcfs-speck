@@ -52,7 +52,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 METHODS = ("QCFS", "QCFSActQ")
 QAT_MODE = dict(QCFS="if", QCFSActQ="matched")      # train_speck.py --mode
-CLUSTER = dict(account="acc-mialhajri", partition="gpu", conda_sh="/opt/miniconda/etc/profile.d/conda.sh")
+CLUSTER = dict(account="<account>", partition="gpu", conda_sh="<conda>/etc/profile.d/conda.sh")
 
 
 @dataclass(frozen=True)
@@ -121,12 +121,12 @@ ENV_PY="$CONDA_PREFIX/bin/python"
 export CIFAR10_ROOT="$REPO_ROOT/data/cifar10"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 export PYTHONUNBUFFERED=1
-# TMPDIR defaults to the node's root EBS volume, measured at 11.7 MB/s (docs/cluster.md).
+# TMPDIR defaults to the node's root EBS volume, measured at 11.7 MB/s .
 export TMPDIR="/scratch/$USER/tmp"
 mkdir -p "$TMPDIR"
 
 [[ -f "$CIFAR10_ROOT/cifar-10-batches-py/test_batch" ]] || {{
-    echo "[FATAL] CIFAR-10 missing under $CIFAR10_ROOT; run scripts/cluster/stage-data.sh on the login node"; exit 1; }}
+    echo "[FATAL] CIFAR-10 missing under $CIFAR10_ROOT; fetch CIFAR-10 into it on the login node"; exit 1; }}
 
 # A real cuDNN convolution, not an import: an env that is wrong for this node imports fine and dies hours in.
 "$ENV_PY" -c "

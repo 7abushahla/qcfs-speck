@@ -2,7 +2,7 @@
 # make_hpc_job.sh NAME HOURS "SEED:WORKERS:JOB JOB ..." ... : one hpc6a node running the shards of the named job files in
 # one forked pool per export (all of one schedule per export), pools side by side. Claims the job files for NAME.
 set -eu
-cd /shared/b00090279/qcfs-speck
+cd <repo>
 J=sweeps/specksim/jobs; name=$1; hours=$2; shift 2
 [ "$hours" -le 30 ] || { echo "the QoS caps a job at 172,800 CPU-minutes: at most 30 h on 96 cores"; exit 1; }
 pools=""; total=0; claimed=""
@@ -36,8 +36,8 @@ cat > $J/$name.sh <<EOS
 #SBATCH --no-requeue
 #SBATCH --exclusive
 set -u
-cd /shared/b00090279/qcfs-speck
-export CIFAR10_ROOT=/shared/b00090279/qcfs-speck/data/cifar10 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+cd <repo>
+export CIFAR10_ROOT=<repo>/data/cifar10 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 mkdir -p results/validate/campaign/sim logs/slurm logs/specksim
 lscpu | grep -E "Model name|^CPU\(s\)" > logs/specksim/$name.node.txt
 $pools

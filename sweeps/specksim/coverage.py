@@ -1,7 +1,7 @@
 """Coverage of every Specksim cell: images in finished result files plus images in the shards of the queued hpc jobs.
 A cell is covered when the union is 0..9999 (event-triggered VGG-16 at L = 16 and 32: 0..1999)."""
 import os, re, glob, collections
-os.chdir("/shared/b00090279/qcfs-speck")
+os.chdir("<repo>")
 SIM = "results/validate/campaign/sim"
 done, planned = collections.defaultdict(set), collections.defaultdict(set)
 for f in glob.glob(f"{SIM}/sim_test_*.json"):

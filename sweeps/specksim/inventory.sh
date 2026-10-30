@@ -1,6 +1,6 @@
 #!/bin/bash
 # Per job file: cell, shards done/total, claimed by, running. One line per job, then a summary per cell of the open jobs.
-cd /shared/b00090279/qcfs-speck
+cd <repo>
 SIM=results/validate/campaign/sim
 run=$(squeue -u $USER -h -o %j | sed 's/specksim-//')
 for f in sweeps/specksim/jobs/f*.sh; do

@@ -13,8 +13,8 @@ If (A) and (B) match, staging is inverse-consistent and the canonical path is so
 
 Usage (from the repository root), same conda env as sweeps (SpikingJelly)::
 
-    source /opt/miniconda/etc/profile.d/conda.sh
-    conda activate /shared/b00090279/shared/b00090279/myenv
+    source <conda>/etc/profile.d/conda.sh
+    conda activate <shared><shared>/myenv
 
     python verify_qcfs_matched_snn_equiv.py \\
         --ckpt QCFS/sweep-results/QCFS_L3_seed42.pth \\

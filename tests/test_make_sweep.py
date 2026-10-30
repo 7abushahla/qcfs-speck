@@ -44,7 +44,7 @@ def test_render_job_contents():
                       epochs=300, batch_size=300, lr=0.1, wd=5e-4, workers=0, det=True,
                       results_tag="nice", extra="--pixel-bits 4")
     for needle in [
-        "#SBATCH --account=acc-mialhajri",
+        "#SBATCH --account=<account>",
         "#SBATCH --partition=gpu",
         "#SBATCH --gres=gpu:1",
         "#SBATCH --cpus-per-task=4",

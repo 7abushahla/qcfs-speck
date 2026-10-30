@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=export-vgg9
-#SBATCH --account=acc-mialhajri
+#SBATCH --account=<account>
 #SBATCH --partition=cpu
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=14G
@@ -26,5 +26,5 @@ ck="$STAGE2_DIR/vgg9fc_speck_if_L${L}_k5_s${seed}_qat_bnref.pth"
 out="$EXPORT_DIR/test_vgg9fc_L${L}_s${seed}.pt"
 [ -f "$out" ] && { echo "exists: $out"; exit 0; }
 [ -f "$ck" ] || { echo "[FAIL] missing checkpoint $ck"; exit 1; }
-source /opt/miniconda/etc/profile.d/conda.sh && conda activate qcfs-speck
+source <conda>/etc/profile.d/conda.sh && conda activate qcfs-speck
 python Speck/run/export_layers.py "$ck" "$out" --n 10000 --completion-T "$L" && echo "[done] $out from $ck"

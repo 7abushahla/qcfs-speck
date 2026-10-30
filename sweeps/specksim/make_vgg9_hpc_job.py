@@ -40,7 +40,7 @@ for L in Ls:
         body.append("wait")
 script = f"""#!/bin/bash
 #SBATCH --job-name=specksim-{a.name}
-#SBATCH --account=acc-mialhajri
+#SBATCH --account=<account>
 #SBATCH --partition=hpc
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=96

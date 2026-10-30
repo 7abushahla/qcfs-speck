@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --account=acc-mialhajri
+#SBATCH --account=<account>
 #SBATCH --partition=gpu
 #SBATCH --nodes=1
 #SBATCH --ntasks=1

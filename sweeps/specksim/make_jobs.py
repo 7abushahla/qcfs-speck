@@ -53,9 +53,9 @@ PARTITION = "cpu" if (SMALL or POOL) else "hpc"
 MAXQ = int(__import__("os").environ.get("SPECKSIM_MAXQ", 8))   # the hpc pool gave 8 nodes on 22 October
 # cells run elsewhere (the 4090 machine took VGG-9 at L = 2, 4, 8): SPECKSIM_EXCLUDE="vgg9fc:2,vgg9fc:4,vgg9fc:8"
 EXCLUDE = {tuple(x.split(":")) for x in __import__("os").environ.get("SPECKSIM_EXCLUDE", "").split(",") if x}
-TP = "/shared/b00090279/conda/envs/qcfs-speck/bin/python"
+TP = "python"
 SP = "/home/b00090279/specksim-venv/bin/python"
-ROOT = "/shared/b00090279/qcfs-speck"
+ROOT = "<repo>"
 HEADER = """#!/bin/bash
 #SBATCH --job-name={name}
 #SBATCH --partition={partition}

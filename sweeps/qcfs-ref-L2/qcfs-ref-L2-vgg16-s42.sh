@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --account=acc-mialhajri
+#SBATCH --account=<account>
 #SBATCH --partition=gpu
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -21,7 +21,7 @@
 set -u
 
 ENV="qcfs-speck"
-source "/opt/miniconda/etc/profile.d/conda.sh"
+source "<conda>/etc/profile.d/conda.sh"
 conda activate "$ENV"
 [[ "$CONDA_PREFIX" == "$ENV" || "$(basename "$CONDA_PREFIX")" == "$ENV" ]] || {
     echo "[NO] conda env '$ENV' not active (CONDA_PREFIX=$CONDA_PREFIX)"; exit 1; }
@@ -41,7 +41,7 @@ ENV_PY="$CONDA_PREFIX/bin/python"
 export CIFAR10_ROOT="$REPO_ROOT/data/cifar10"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 
-REF=/shared/b00090279/qcfs-ref
+REF=<shared>/qcfs-ref
 cd "$REF" || { echo "[FATAL] $REF missing"; exit 1; }
 [[ -L models && -L preprocess ]] || { echo "[FATAL] import symlinks missing"; exit 1; }
 mkdir -p "$REF/_stubs" && echo "mean = None  # unused import in Models/layer.py" > "$REF/_stubs/cv2.py"
