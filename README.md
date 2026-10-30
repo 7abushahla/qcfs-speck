@@ -4,6 +4,11 @@ _Hamza A. Abushahla, Dr. Mohamed I. AlHajri, and Dr. Yahya Zweiri_
 
 This repository contains the code, launchers and measured results for the paper "Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution", in preparation for the Neuro-Inspired Computational Elements Conference (NICE 2027).
 
+<div align="center">
+  <img src="figs/overview.png" width="100%" alt="Overview of the proposed low-T conversion framework" />
+</div>
+<p align="center"><em>Figure 1: Overview of the proposed low-T conversion framework, showing the two-stage QAT, conversion to an integer SNN with IF neurons, controlled execution on SynSense Speck under per-step control or layerwise completion, and the readout from output spike counts and final membrane states.</em></p>
+
 ## 📌 Overview
 
 Deploying artificial neural networks (ANNs) as spiking neural networks (SNNs) on neuromorphic processors requires matching both numerical precision and neural execution behavior. This work connects quantization-aware ANN-to-SNN conversion to event-triggered execution, using SynSense Speck as the experimental platform, on CIFAR-10.
