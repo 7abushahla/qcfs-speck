@@ -16,7 +16,7 @@ Converting artificial neural networks (ANNs) into spiking neural networks (SNNs)
 - We establish QCFS as activation-only QAT under matched training conditions and develop hardware-aware joint QAT with integer mappings for weights, biases, thresholds and membrane states on Speck.
 - We introduce a controlled execution protocol that establishes algorithmic timesteps on event-triggered processors and removes unevenness error using standard IF neurons, preserving quantized ANN accuracy under ordering and membrane-range conditions.
 - Converted VGG-16 reaches **91%** accuracy at one timestep and **95%** at four. For VGG-16 and ResNet-18, the protocol achieves almost identical accuracy with **94.1%** fewer timesteps than ordinary conversion, without changing the trained models.
-- On Speck, VGG-9 under layerwise completion reaches accuracy comparable to native event-triggered execution with **86%** lower chip inference time, **67%** lower power and **95%** lower chip energy.
+- On Speck, VGG-9 under layerwise completion reaches accuracy comparable to native event-triggered execution with **86%** lower chip inference time, **67%** lower power and **95%** lower chip energy, and **79%** lower end-to-end latency with host coordination included.
 
 ---
 
@@ -85,7 +85,7 @@ python scripts/aggregate_sweep.py --arch resnet18
 
 `--arch vgg16` and `--L 3,15,255` give the other rows. Each run evaluates the ANN and the converted SNN at several horizons and under layerwise completion.
 
-### 2.2 Two-stage QAT for Speck (VGG-9 and VGG-16, Tables II to IV)
+### 2.2 Two-stage QAT for Speck (VGG-9 and VGG-16, Tables II and III)
 
 Stage 1 trains QCFS from random initialization at the target `L` with FP32 weights and batch normalization. Stage 2 folds batch normalization, chooses each layer's even integer threshold from its weights, switches the threshold-tied INT8 weight quantizer on and fine-tunes:
 
@@ -145,12 +145,14 @@ With the kit connected, the same runner drives the chip. The host supplies the i
 Speck/.venv/bin/python Speck/run/chip_run.py results/validate/campaign/test_vgg9fc_L8_s42.pt \
     --T 8 --schedule completion --n 100 --start 0 --reset config --out-dir results/exec/campaign
 
-# chip time, power and energy per inference (100 runs of one image per schedule and T)
-Speck/.venv/bin/python Speck/run/cost_bench.py results/validate/campaign/test_vgg9fc_L8_s42.pt --T 8 --schedule completion
-python scripts/aggregate_cost.py results/cost/bench --latex
+# chip time, power and energy per inference (100 runs of one image per schedule and T), with the fast host driver
+gcc -O2 -shared -fPIC -o tickshim.so Speck/run/tickshim.c -ldl
+LD_PRELOAD=$PWD/tickshim.so Speck/.venv/bin/python Speck/run/cost_bench.py results/validate/campaign/test_vgg9fc_L8_s42.pt \
+    --T 8 --schedule completion --fast --kick-frac 0.02 --out-dir results/cost/bench_fast
+python scripts/aggregate_cost.py results/cost/bench_fast --latex
 ```
 
-`sweeps/kit/make_plan.py` writes a shard list for a whole campaign and `sweeps/kit/run_plan.sh` runs it, skipping finished shards and stopping at the first shard that is not exact. Power is read from the kit's monitor on the chip's own clock; the measured rows are under `results/cost/`.
+`sweeps/kit/make_plan.py` writes a shard list for a whole campaign and `sweeps/kit/run_plan.sh` runs it, skipping finished shards and stopping at the first shard that is not exact. Power is read from the kit's monitor on the chip's own clock, and the measured rows are under `results/cost/`. The `--fast` flag selects the host driver described in Section 6.4, and without it the first driver is used. `Speck/run/chip_fastcheck.py` checks the fast driver's exactness across test images, and `sweeps/kit/fast-barrier/` holds the queue scripts of the 11 November 2026 measurement.
 
 ---
 
@@ -159,20 +161,20 @@ python scripts/aggregate_cost.py results/cost/bench --latex
 - `results/rung1/`: the QCFS–ActQ identity tables (Table I).
 - `QCFS/sweep-results/`, `QCFSActQ/sweep-results/`, `results/train*/`: per-seed training records.
 - `results/validate/`: Specksim and Speck2f campaign summaries (Table II).
-- `results/cost/`: the Speck2f cost benchmark (Tables III and IV).
+- `results/cost/`: the Speck2f cost benchmark (Table III and Fig. 2). `bench_fast/` and its aggregate `cost_rows_fast.json` are the rows in the paper, measured on 11 November 2026 with the fast host driver. `bench/` and `cost_rows.json` are the earlier measurement with the first driver. `fastcheck/`, `testA/` and `testB/` are the checks of the fast driver.
 
 ---
 
 ## 6) Details the Paper Leaves to This Repository
 
-The NICE 2027 paper keeps the method and the results. Everything below is what it leaves out: the training protocol, the calibration procedure, the deployment environment, the control-channel and marker internals, the fidelity tally behind Table II, the hardware readouts behind Tables III and IV, and the scope of the synaptic-operation count.
+The NICE 2027 paper keeps the method and the results. Everything below is what it leaves out: the training protocol, the calibration procedure, the deployment environment, the control-channel and marker internals, the fidelity tally behind Table II, the hardware readouts behind Table III, and the scope of the synaptic-operation count.
 
 ### 6.1 Training protocol
 
 - **Data.** CIFAR-10 with a fixed 90%/10% training–validation split inside the original 50,000 training images (45,000 for training, 5,000 for validation). The 10,000-image test set is held out from every training and selection decision. The checkpoint with the highest validation accuracy is kept. The QCFS reference code instead trains on all 50,000 training images and keeps the checkpoint with the best test accuracy, so holding out the validation split for selection is the one departure from its protocol.
 - **Recipe (both stages, both experiments).** SGD with momentum 0.9, weight decay 5e-4, batch size 300, learning rate 0.1 with cosine annealing over 300 epochs, and the QCFS augmentation (random crops, horizontal flips, AutoAugment, Cutout). Deterministic kernels (`--det`) throughout.
 - **QCFS–ActQ comparison (Table I).** Ten paired seeds per setting with matched initialization, data order and rounding convention, at `L` in {3, 15, 255} (the 2-, 4- and 8-bit grids, `L = 2^b - 1`).
-- **Two-stage QAT (Tables II to IV).** Stage 1 is activation-only QCFS from random initialization at the target `L`, with activation ranges initialized from the first batch's 99th percentile of positive pre-activations and, for `L <= 2`, learning rate 0.05 for stability. Stage 2 trains weights, biases and ranges jointly for 30 epochs from learning rate 0.003 with the other settings unchanged, recomputing each integer threshold from its layer's weights in every forward pass (`eps = 1e-12`). At the stage transition any negative QCFS range is made positive without changing the network function: the layer's weights and bias and the next layer's weights are negated and the range replaced by its absolute value (the record field `sign_canonicalized_layers` lists them). Training places no upper cap on the thresholds by default; the per-layer values are in each record's `thresholds`.
+- **Two-stage QAT (Tables II and III).** Stage 1 is activation-only QCFS from random initialization at the target `L`, with activation ranges initialized from the first batch's 99th percentile of positive pre-activations and, for `L <= 2`, learning rate 0.05 for stability. Stage 2 trains weights, biases and ranges jointly for 30 epochs from learning rate 0.003 with the other settings unchanged, recomputing each integer threshold from its layer's weights in every forward pass (`eps = 1e-12`). At the stage transition any negative QCFS range is made positive without changing the network function: the layer's weights and bias and the next layer's weights are negated and the range replaced by its absolute value (the record field `sign_canonicalized_layers` lists them). Training places no upper cap on the thresholds by default; the per-layer values are in each record's `thresholds`.
 - **Input and weights.** INT8 weights, 5-bit pixel codes (`k = 5`) sent as bit planes, which bounds the first layer's weight range to ±7 (`±floor(127 / 2^(k-1))`).
 - **Bias frames.** Hidden layers receive their bias as event frames on a dedicated channel, one frame per presentation. Classifier kernels covering the full input map use distinct kernel positions for the frames, which allows different increments per frame and a finer bias quantization step.
 
@@ -192,7 +194,8 @@ The NICE 2027 paper keeps the method and the results. Everything below is what i
 
 - Every core carries a bias/check channel and a zero-weight channel in addition to its data channels. The bias frames and the per-step checks of the paper's Eq. (8) travel on the first; the empty checks of layerwise completion (checks that carry no bias) travel on the second. Each control frame reaches every network neuron of the core once.
 - The marker is one extra output feature per core (index `cout`), using memory reserved by the narrower layers. It listens to a mark channel and to the check channel and is armed before every phase to cross the threshold on the last event the core processes in that phase, so its spike tells the host that the phase is complete. It follows the network features in processing order and precedes two unused features that absorb pending writes. A later core also receives the previous core's marker on a zero-weight marker-in channel, which lets phases without data spikes be routed between cores. The host waits for the marker and for any later-arriving spikes before writing the next threshold. The constants are in `Speck/run/runner.py` (`RAISED`, `MARK_W`, `CHECK_TO_MARKER`, `ROUTE_TO_MARKER`).
-- One barrier (one marker wait before a threshold write) costs about 28 ms of host round trip over USB, at every horizon and under both schedules. At `T = 8` it accounts for 71% of completion's end-to-end latency. For `D` layers, per-step control needs `2DT` barriers and completion `D(T + 1)`.
+- One barrier (one marker wait before a threshold write) costs about 5 ms of host time, between 4.4 and 5.2 ms across horizons and schedules. At `T = 8` host time is 31% of completion's end-to-end latency and 41% of per-step control's. For `D` layers, per-step control needs `2DT` barriers and completion `D(T + 1)`.
+- The first host driver took about 28 ms per barrier. That time was three waits on the host side: samna's 10 ms polling sleep, the kit's 10 ms flush timeout for upstream events (cancelled by any host write on the event path), and about 10 ms of fixed driver waits. The fast driver (`cost_bench.py --fast`, the transport options of `ChipBackend` in `Speck/run/chip_backend.py`) shortens the polling sleep with a preloaded shim (`Speck/run/tickshim.c`), issues register reads while it waits for a marker so that the kit forwards pending output events, and closes each phase with a register read written 2 ms after the marker, which keeps the phase book's settle window. The protocol, the markers and the exactness checks are unchanged.
 
 ### 6.5 Fidelity tally behind Table II
 
@@ -205,15 +208,20 @@ From `results/validate/campaign/specksim_fidelity.json` (Specksim, full test set
 | VGG-9 | per-step control | 180,000 | 1.05e11 | 0 | 0 | 0 | 0 | 0 |
 | VGG-9 | completion | 180,000 | 1.05e11 | 0 | 4 | 0 | 4 | 0 |
 
-Under per-step control the single ceiling event is the one place where the integer reference departs from the paper's Eq. (1); the decision was unchanged. Under completion the stored window exceeded the ceiling in 2,160 inferences in all, and changed one decision. Completion equals the quantized ANN (`ANN_q`) in every seed wherever the range condition held. On the Speck2f kit every controlled test-set inference matched its reference in every spike, state and decision with no range violation (`results/exec/`); in the cost benchmark one completion run at `T = 32` showed a spike mismatch with the decision unchanged (`results/cost/`).
+Under per-step control the single ceiling event is the one place where the integer reference departs from the paper's Eq. (1); the decision was unchanged. Under completion the stored window exceeded the ceiling in 2,160 inferences in all, and changed one decision. Completion equals the quantized ANN (`ANN_q`) in every seed wherever the range condition held. On the Speck2f kit every controlled test-set inference matched its reference in every spike, state and decision with no range violation (`results/exec/`). In the cost benchmark behind the paper every controlled run matched (2,400 runs, `results/cost/bench_fast`), and the fast driver matched in all 3,750 controlled runs made with it, including 200 different test images per row (`results/cost/fastcheck`). The earlier benchmark with the first driver had one completion run at `T = 32` with a spike mismatch and the decision unchanged (`results/cost/bench`).
 
 The per-layer deployed thresholds are printed by `Speck/run/export_layers.py` at export time, and the per-layer, per-step ceiling and floor counts are in the runner's saturation record of each campaign shard. The stage-2 training records (`results/stage2/*_qat_bnref.json`, field `calibration`) hold the 1,000-image membrane extremes of the trained network before export normalization.
 
-### 6.6 Hardware readouts behind Tables III and IV
+### 6.6 Hardware readouts behind Table III
 
-- Increasing `T` from 8 to 32 under completion multiplies inference time by 3.56 and inference energy by 3.65 while mean power rises by 2.7%.
-- At `T = 2`, native execution performs 91% more synaptic operations than completion, and completion uses 41% less inference energy despite taking longer.
-- At `T = 8` (Table IV), completion needs 43.8% fewer barriers than per-step control (81 against 144), 40.9% less host time, 33% lower end-to-end latency and 12% lower total energy, independent of the shorter-horizon benefit of removing unevenness error.
+- Increasing `T` from 8 to 32 under completion multiplies inference time by 3.56 and inference energy by 3.66 while mean power rises by 2.8%.
+- At `T = 2`, native execution performs 91% more synaptic operations than completion, and completion uses 40% less inference energy despite taking longer.
+- At `T = 8`, completion needs 43.8% fewer barriers than per-step control (81 against 144), 35.7% less host time, 14.9% lower end-to-end latency and 2.4% lower total energy, independent of the shorter-horizon benefit of removing unevenness error.
+- At `T = 1` the two controlled schedules reach the same accuracy with the same 18 barriers, and per-step control is about 1% cheaper (187.45 against 189.91 ms of inference time).
+- Accumulation and check time are not tabulated in the paper. The check phases take about 11% of inference time at every `T` under both controlled schedules (10.7% to 11.5%). Both are in `results/cost/cost_rows_fast.json` (`chip_data_ms`, `chip_check_ms`).
+- Inference energy per synaptic operation is nearly constant within a schedule, 0.42 to 0.43 nJ under event-triggered execution and 0.47 to 0.48 nJ under controlled execution, whose count leaves out the bias frames, checks and markers.
+- Chip time drifts by up to about 0.6% within a session and about 0.5% between sessions while the computation is unchanged. The cause (light on the uncovered sensor, or temperature) is not established. A held row whose mean chip time over its last ten runs differed from that over its first ten by more than 0.2% was rerun once and the rerun is reported. This applied to three rows on 11 November 2026 (event-triggered at `T = 2`, per-step control at `T = 32`, completion at `T = 8`), and the first attempts are kept in `results/cost/bench_fast/superseded`.
+- End-to-end time includes occasional slow runs on the host. About 6% of the 1,800 runs lie more than 15 ms above their row's median, almost all under controlled execution, and they widen the standard deviation of host time. Event-triggered execution at `T = 32` has one such run in 100, which is why its host time reads 3.01 ± 4.38 ms.
 - Synaptic operations (SOPs) count the data events into the first core and the spikes between cores, each multiplied by the mean fan-out (`Speck/run/cost_bench.py:synaptic_ops`). Bias frames, checks and marker spikes are not counted.
 - Power is the average over the five supply rails (I/O, RAM, logic and the two pixel rails of the unused sensor); idle power on the same rails is measured in every run (about 1.2 mW on the configured chip).
 
