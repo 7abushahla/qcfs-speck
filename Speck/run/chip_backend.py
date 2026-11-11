@@ -46,6 +46,21 @@ from run.phasebook import PhaseBook  # noqa: E402
 from run.runner import FLOOR, RAISED  # noqa: E402
 
 
+KICK_ADDR, FENCE_ADDR = 1, 0                           # registers read (never written) by the kick and the fence
+
+
+def set_tick(ns):
+    """samna's event-translation thread: sleep ns nanoseconds between passes instead of 10 ms (0: its default).
+    Needs tickshim preloaded (gcc -O2 -shared -fPIC -o tickshim.so Speck/run/tickshim.c -ldl; LD_PRELOAD=tickshim.so)."""
+    import ctypes
+    try:
+        fn = ctypes.CDLL(None).tickshim_set
+    except AttributeError:
+        raise RuntimeError("tick_ns needs tickshim: run with LD_PRELOAD=<path>/tickshim.so (Speck/run/tickshim.c)") from None
+    fn.argtypes = [ctypes.c_long]
+    fn(int(ns))
+
+
 def chip_neuron_address(x, y, f, nout, hw):
     """Neuron memory address of feature f at (x, y) on a core with nout output features and an hw x hw map.
 
@@ -66,9 +81,44 @@ class ChipBackend:
 
     def __init__(self, device=DEVICE, low=FLOOR, timeout=3.0, drain_polls=3, post_barrier_s=0.0, monitor_off=(),
                  routing="host", stamp_us=None, stamp_step=1, poll_s=0.0005, light_reset=False, arm_sleep_s=0.002,
-                 settle_us=2000, gap_us=5000, settle_host_s=0.006, hold_us=None, clock=None):
+                 settle_us=2000, gap_us=5000, settle_host_s=0.006, hold_us=None, clock=None,
+                 tick_ns=None, kick_s=None, kick_frac=0.0, kick_max_s=0.002, fence_delay_s=None, fence_timeout_s=0.05,
+                 read_poll_s=0.02):
         if routing not in ("host", "chip"):
             raise ValueError(routing)
+        # The kit's transport (measured 10 November 2026, Speck2f kit, samna 0.48.6, fxtree 0.12.2 / unifirm 1.1.0):
+        #   tick_ns        samna's event-translation thread (created by open_device) sleeps 10 ms between passes, so a
+        #                  write leaves and a reply surfaces only on its wake-ups (0 to 10 ms each way). tick_ns
+        #                  shortens that sleep through tickshim (Speck/run/tickshim.c, LD_PRELOAD). None: untouched.
+        #   kick_s         the kit commits its pending upstream data when a host packet arrives on the event path, or
+        #                  after 10 ms. While the host waits, a ReadRegisterValue every kick_s releases it (a reply
+        #                  comes back kick_s + 0.1 ms after its request instead of 10 ms). During a long phase the
+        #                  reads are spaced out: the interval is max(kick_s, kick_frac x time since the send), at
+        #                  most kick_max_s. None: no reads.
+        #   fence_delay_s  the trailing-spike wait by confirmation instead of a host timer: fence_delay_s after the
+        #                  marker is seen the host writes one register read and the phase settles when its reply
+        #                  arrives. The reply is produced after the phase's last spike has left the chip (they trail
+        #                  the marker by at most 0.5 ms) and the kit delivers its output in order, so every spike of
+        #                  the phase has arrived before it. A reply missing after fence_timeout_s is counted in
+        #                  fence_timeouts (the certificate then fails, as a stamp anomaly does). None: the timer.
+        #   read_poll_s    pause between polls of a full state read (the output core's readout).
+        self.tick_ns, self.kick_s, self.kick_frac, self.kick_max_s = tick_ns, kick_s, kick_frac, kick_max_s
+        self.fence_delay_s, self.fence_timeout_s, self.read_poll_s = fence_delay_s, fence_timeout_s, read_poll_s
+        # PhaseBook books a spike stamped within settle_us of a closed phase's marker to that phase. The next phase must
+        # therefore not be able to fire inside that window: the host may settle (and send the next phase) only once
+        # the chip is past marker + settle_us. A slow transport guaranteed it (one round trip took 10 ms); a fast one
+        # does only if the fence, or the host timer, waits at least settle_us after the marker is seen (smoke test,
+        # 10 November: a 1 ms fence let core 8's next marker fire 1.9 ms after the last and be booked to the old phase).
+        fast_transport = bool(tick_ns) or bool(kick_s)
+        if fence_delay_s is not None and fence_delay_s * 1e6 < settle_us:
+            raise ValueError(f"fence_delay_s {fence_delay_s} is shorter than the attribution window settle_us {settle_us} us")
+        if fast_transport and fence_delay_s is None and settle_host_s * 1e6 < settle_us:
+            raise ValueError(f"settle_host_s {settle_host_s} is shorter than the attribution window settle_us {settle_us} us on a fast transport")
+        self._kick_last, self.kicks = 0.0, 0
+        self._fence_sent, self._fence_got, self.fence_timeouts = 0, 0, 0
+        self._t0 = 0.0
+        self._kick_event = samna.speck2f.event.ReadRegisterValue(); self._kick_event.address = KICK_ADDR
+        self._fence_event = samna.speck2f.event.ReadRegisterValue(); self._fence_event.address = FENCE_ADDR
         self.poll_s = poll_s                          # pause between output-buffer polls while waiting for a marker
         self.light_reset = light_reset                # reset(): True, re-initialize states and thresholds by events, without
         self.arm_sleep_s = arm_sleep_s                #   re-applying the configuration (measured equal); "config", re-apply
@@ -190,19 +240,53 @@ class ChipBackend:
         self.registers_ok = self._check_registers()
         self.holds = self._measure_holds()
         self.reset()
+        if self.tick_ns:                               # from here on; the load above ran on samna's own timing
+            set_tick(self.tick_ns)
 
     def _addr(self, l, f, y, x):
         return chip_neuron_address(x, y, self.out_phys(l, f), self.nout_phys(l), self.cores[l].out_hw)
 
     def _drain(self):
-        """Read the output buffer, keeping every spike for its core; returns the non-spike events."""
+        """Read the output buffer, keeping every spike for its core; returns the non-spike events. With kick_s set,
+        also writes the register read that releases the kit's pending output when one is due."""
         rest = []
         for e in self.outbuf.get_events():
             if isinstance(e, samna.speck2f.event.Spike):
                 self._collect([e])
             else:
+                if isinstance(e, samna.speck2f.event.RegisterValue) and e.address == FENCE_ADDR:
+                    self._fence_got += 1
                 rest.append(e)
+        if self.kick_s:
+            now = time.perf_counter()
+            gap = min(max(self.kick_s, self.kick_frac * (now - self._t0)), max(self.kick_s, self.kick_max_s))
+            if now - self._kick_last >= gap:
+                self.inbuf.write([self._kick_event])
+                self._kick_last = now
+                self.kicks += 1
         return rest
+
+    def _settle_by_fence(self, l, t_seen):
+        """The late spikes of core l's closed phase, once the reply to a register read written fence_delay_s after the
+        marker was seen has arrived (see __init__)."""
+        pause = self.poll_s or 0.0002
+        while time.perf_counter() - t_seen < self.fence_delay_s:
+            self._drain()
+            time.sleep(pause)
+        self._drain()
+        self.inbuf.write([self._fence_event])
+        self._fence_sent += 1
+        target, t0 = self._fence_sent, time.perf_counter()
+        while self._fence_got < target:
+            self._drain()
+            if self._fence_got >= target:
+                break
+            if time.perf_counter() - t0 > self.fence_timeout_s:
+                self.fence_timeouts += 1
+                self._fence_got = target               # a reply that still comes is counted against this fence
+                break
+            time.sleep(pause)
+        return [(f, x, y) for f, x, y, _ in self.book.settled(l, float("inf"))]
 
     def _read_register(self, address):
         e = samna.speck2f.event.ReadRegisterValue(); e.address = address
@@ -351,6 +435,7 @@ class ChipBackend:
                 self._write_states(self._init_events)
                 time.sleep(0.05 + 2e-5 * len(self._init_events))
         self.outbuf.get_events()                       # spikes of the reconfiguration itself are not the run's
+        self.kicks, self._fence_sent, self._fence_got, self.fence_timeouts = 0, 0, 0, 0
         self.thr = [RAISED] * len(self.cores)
         self.book.reset()
         self._seen = [None] * len(self.cores)
@@ -493,7 +578,8 @@ class ChipBackend:
             if not found:
                 found = any(f == c.marker and x == 0 and y == 0 for f, x, y, _ in self._pending[l])
                 if found:
-                    host_ms = 1e3 * (time.perf_counter() - t0)
+                    t_seen = time.perf_counter()
+                    host_ms = 1e3 * (t_seen - t0)
                 elif time.perf_counter() - t0 > self.timeout + self._hold_s_by[l]:   # the timeout runs from the release
                     host_ms = None
                     break
@@ -511,7 +597,11 @@ class ChipBackend:
             if extra:
                 self.late.append((l, len(extra)))      # spikes of this phase that reached the host after the drain
         r = self._close_phase(l, found, host_ms)
-        if found:                                      # the phase's trailing spikes, by stamp, before it is used
+        if found and self.fence_delay_s is not None:   # the phase's trailing spikes, confirmed by the kit's reply
+            retro = self._settle_by_fence(l, t_seen)
+            r["spikes"] = r["spikes"] + retro
+            r["retro"] = len(retro)
+        elif found:                                    # the phase's trailing spikes, by stamp, before it is used
             while True:
                 retro = self.settled(l)
                 if retro is not None:
@@ -618,7 +708,7 @@ class ChipBackend:
             self.inbuf.write(reads[i:i + 4096])
         got, t0 = {}, time.time()
         while time.time() - t0 < timeout and len(got) < len(a):
-            time.sleep(0.02)
+            time.sleep(self.read_poll_s)
             for e in self._drain():
                 if isinstance(e, samna.speck2f.event.NeuronValue) and e.layer == core and e.address in want:
                     got[e.address] = e.neuron_state
@@ -632,6 +722,8 @@ class ChipBackend:
         return st
 
     def close(self):
+        if self.tick_ns:
+            set_tick(0)                                # samna closes the device on its own timing
         for g in ("device_input_graph", "device_output_graph"):
             try:
                 getattr(self.net, g).stop()

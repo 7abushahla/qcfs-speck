@@ -202,6 +202,16 @@ def main():
     ap.add_argument("--idle-after-ms", type=float, default=400.0,
                     help="held pass, controlled schedules: idle the chip this long after each run's tail and add those samples to the "
                          "run's baseline (the gaps between short phases leave too few samples outside the guard)")
+    ap.add_argument("--fast", action="store_true",
+                    help="the fast host driver (ChipBackend's transport options): samna's tick at --tick-us, a register read every "
+                         "--kick-ms while waiting, no pause after arming, one quiet poll, the trailing-spike wait by fence, "
+                         "the output read polled at 0.3 ms. Needs LD_PRELOAD=tickshim.so")
+    ap.add_argument("--tick-us", type=float, default=100.0)
+    ap.add_argument("--kick-ms", type=float, default=0.3)
+    ap.add_argument("--kick-frac", type=float, default=0.0, help="space the reads out in a long phase: interval = max(kick, frac x time since the send), at most --kick-max-ms")
+    ap.add_argument("--kick-max-ms", type=float, default=2.0)
+    ap.add_argument("--fence-ms", type=float, default=2.0, help="fast driver: the fence is written this long after the marker is seen; negative: the host timer --settle-ms instead")
+    ap.add_argument("--settle-ms", type=float, default=2.0)
     a = ap.parse_args()
 
     layers, imgs, labels, k, meta = load_layers(a.export)
@@ -209,12 +219,15 @@ def main():
     out_dir = (ROOT / a.out_dir) if not pathlib.Path(a.out_dir).is_absolute() else pathlib.Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"bench_{tag}_{a.schedule}_T{a.T}_img{a.image}_n{a.runs}{('_' + a.tag) if a.tag else ''}.json"
+    fast = dict(tick_ns=int(a.tick_us * 1e3), kick_s=a.kick_ms / 1e3, kick_frac=a.kick_frac, kick_max_s=a.kick_max_ms / 1e3,
+                arm_sleep_s=0.0, drain_polls=1, poll_s=0.0002, read_poll_s=0.0003,
+                fence_delay_s=(a.fence_ms / 1e3 if a.fence_ms >= 0 else None), settle_host_s=a.settle_ms / 1e3) if a.fast else {}
     if path.exists():
         print(f"exists, skipping: {path}")
         return
 
     native = a.schedule == "native"
-    chip = ChipBackend(light_reset="config", routing="chip" if native else "host")
+    chip = ChipBackend(light_reset="config", routing="chip" if native else "host", **fast)
     r = Runner(layers, chip, a.schedule, shadow=None, k=k, pipeline=False)
     r.readback = False
     dep = deployed_layers(layers, r.cores)
@@ -289,7 +302,8 @@ def main():
             log = out["log"]
             readout_s = getattr(r, "last_readout_s", 0.0)
             row = dict(run=i, reset_ms=1e3 * getattr(chip, "last_reset_s", 0.0), readout_ms=1e3 * readout_s,
-                       phases=len(log), markers_ok=bool(out["markers_ok"]), stamp_anomalies=int(getattr(chip.book, "anomalies", 0)))
+                       phases=len(log), markers_ok=bool(out["markers_ok"]), stamp_anomalies=int(getattr(chip.book, "anomalies", 0)),
+                       fence_timeouts=int(chip.fence_timeouts), kicks=int(chip.kicks))
             if held:
                 if native:
                     p = log[0]
@@ -388,6 +402,7 @@ def main():
         summ = dict(runs=len(rows), runs_exact=sum(x["mismatch"] == 0 for x in rows),
                     runs_matching_reference=sum(x["prediction"] == x["reference_prediction"] for x in rows),
                     markers_ok=all(x["markers_ok"] for x in rows), stamp_anomalies=sum(x["stamp_anomalies"] for x in rows),
+                    fence_timeouts=sum(x["fence_timeouts"] for x in rows), kicks=ms("kicks"),
                     sops=ms("sops"), reset_ms=ms("reset_ms"), readout_ms=ms("readout_ms"))
         if held:
             summ.update(chip_ms=ms("chip_ms"), chip_data_ms=ms("chip_data_ms"), chip_check_ms=ms("chip_check_ms"), fill_ms=ms("fill_ms"),
@@ -401,13 +416,14 @@ def main():
             summ.update(e2e_ms=ms("e2e_ms"), write_ms=ms("write_ms"))
         results[pas] = dict(summary=summ, rows=rows, logs=logs)
         print(f"== {pas}: " + ", ".join(f"{key} {v['mean']:.2f} +- {v['sd']:.2f}" for key, v in summ.items() if isinstance(v, dict) and v and "mean" in v)
-              + f"; exact {summ['runs_exact']}/{summ['runs']}", flush=True)
+              + f"; exact {summ['runs_exact']}/{summ['runs']}, stamp anomalies {summ['stamp_anomalies']}, fence timeouts {summ['fence_timeouts']}, markers ok {summ['markers_ok']}", flush=True)
 
     power.close()
     chip.close()
     doc = dict(date=dt.datetime.now().isoformat(timespec="seconds"), export=pathlib.Path(a.export).name, arch=meta.get("arch"),
                checkpoint=meta.get("checkpoint"), schedule=a.schedule, T=a.T, k=k, image=a.image, label=label, runs=a.runs,
                driver="run_native_free (chip routing)" if native else "sequential " + a.schedule + " (host routing)", reset="config",
+               host_driver=dict(fast=bool(a.fast), **fast),
                options=dict(hold_ms=a.hold_ms, hold_native_ms=(hold_native / 1e3 if hold_native else None), idle_s=a.idle_s, tail_ms=a.tail_ms,
                             rate_set=power.rate, quiet_ms=a.quiet_ms if native else None),
                idle_mW=idle_mW, idle_by_rail_mW={nm: (1e3 * v if v is not None else None) for nm, v in idle_W.items()},
