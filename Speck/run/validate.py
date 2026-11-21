@@ -79,8 +79,9 @@ def make_runner(layers, schedule="step", k=4, round_bias=False, fast=False):
 def run_case_fast(name, layers, inputs, T, x0, schedule, k, runner):
     """One image through Specksim without the shadow; the check afterwards: per-step control, every neuron's count at
     every step against the step-level reference with the chip's saturation (compare.step_check); completion, every
-    neuron's window count against ANN_q (compare.completion_check); event-triggered execution has no vectorized
-    reference (it is checked by the full driver on its own shards), so exact is None. A nonzero mismatch is re-run by
+    neuron's window count against ANN_q (compare.completion_check); event-triggered execution, every neuron's whole-run
+    count against the per-step SNN's window total (compare.native_check), counted but not judged, so exact is None
+    (scripts/aggregate_native_counts.py tallies these fields). A nonzero mismatch is re-run by
     the caller with the full driver, which decides whether it is a saturation the chip rule produces."""
     from run.compare import completion_check, step_check
     r = runner
@@ -98,7 +99,13 @@ def run_case_fast(name, layers, inputs, T, x0, schedule, k, runner):
         chk = completion_check(deployed_layers(layers, r.cores), inputs, out["counts"], T, k, logits)
         res.update(posthoc_mismatch=chk["mismatch"], posthoc_mismatch_per_layer=chk["per_layer"], neuron_steps=_neurons(r.cores) * T)
     else:
-        res.update(posthoc_mismatch=None, neuron_steps=_neurons(r.cores) * T)
+        # event-triggered: every neuron's whole-run count against the per-step SNN's window total, as on the kit
+        # (compare.native_check; counted, not judged: exact stays None)
+        from run.compare import native_check
+        chk = native_check(r.cores, x0, [[sum(cl)] for cl in out["counts"]], T, logits)
+        res.update(posthoc_mismatch=None, neuron_steps=_neurons(r.cores) * T, native_mismatch=chk["mismatch"],
+                   native_mismatch_per_layer=chk["per_layer"], native_neurons=chk["neurons"],
+                   native_reference_prediction=chk["reference_prediction"])
     m = res["posthoc_mismatch"]
     res["exact"] = None if m is None else (m == 0 and res["markers_ok"] and res["dead_spikes"] == 0)
     res["saturated_neuron_steps_per_layer"] = [0] * len(r.cores)
@@ -297,6 +304,9 @@ def run_shard(path, layers, imgs, labels, k, meta, T, schedule, offset, n, out_d
                 agg["represented_local_differing_in_mark_window"] = sum(v["local_differing_in_mark_window"] for v in cv)
                 agg["represented_local_differing_outside_mark_window"] = sum(v["local_differing_outside_mark_window"] for v in cv)
                 agg["predictions_equal_represented"] = sum(x["prediction"] == v["prediction_represented"] for x, v in zip(rows, cv))
+            if schedule == "native" and fast:
+                agg["native_mismatch"] = sum(x["native_mismatch"] for x in rows)
+                agg["native_neurons"] = sum(x["native_neurons"] for x in rows)
             if schedule == "step" and not fast:
                 for key in ("free_spike_mismatch", "free_state_mismatch", "local_mismatch", "local_mismatch_unsaturated",
                             "saturated_neuron_steps", "extra_tests_model_mismatch"):
