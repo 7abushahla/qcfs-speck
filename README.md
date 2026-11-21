@@ -85,7 +85,7 @@ python scripts/aggregate_sweep.py --arch resnet18
 
 `--arch vgg16` and `--L 3,15,255` give the other rows. Each run evaluates the ANN and the converted SNN at several horizons and under layerwise completion.
 
-### 2.2 Two-stage QAT for Speck (VGG-9 and VGG-16, Tables II and III)
+### 2.2 Two-stage QAT for Speck (VGG-9 and VGG-16, Tables II to IV)
 
 Stage 1 trains QCFS from random initialization at the target `L` with FP32 weights and batch normalization. Stage 2 folds batch normalization, chooses each layer's even integer threshold from its weights, switches the threshold-tied INT8 weight quantizer on and fine-tunes:
 
@@ -132,6 +132,12 @@ Speck/.venv/bin/python Speck/run/validate_pool.py results/validate/campaign/test
 Speck/.venv/bin/python scripts/aggregate_specksim.py results/validate/campaign/sim
 ```
 
+Under `--schedule native --fast`, each image's whole-run spike counts are also compared with the per-step integer SNN, neuron by neuron, and `scripts/aggregate_native_counts.py` tallies them:
+
+```bash
+Speck/.venv/bin/python scripts/aggregate_native_counts.py results/validate/campaign/sim_native_counts
+```
+
 Each shard file records, per image, the decision, the reference decision, the neuron-steps that differ, and any clamp or ceiling events. The aggregation prints one row per (network, L, schedule) with accuracy and exactness.
 
 ---
@@ -160,21 +166,21 @@ python scripts/aggregate_cost.py results/cost/bench_fast --latex
 
 - `results/rung1/`: the QCFS–ActQ identity tables (Table I).
 - `QCFS/sweep-results/`, `QCFSActQ/sweep-results/`, `results/train*/`: per-seed training records.
-- `results/validate/`: Specksim and Speck2f campaign summaries (Table II).
-- `results/cost/`: the Speck2f cost benchmark (Table III and Fig. 2). `bench_fast/` and its aggregate `cost_rows_fast.json` are the rows in the paper, measured on 11 November 2026 with the fast host driver. `bench/` and `cost_rows.json` are the earlier measurement with the first driver. `fastcheck/`, `testA/` and `testB/` are the checks of the fast driver.
+- `results/validate/`: Specksim and Speck2f campaign summaries, the execution fidelity (Table II) and accuracy (Table III).
+- `results/cost/`: the Speck2f cost benchmark (Table IV and Fig. 2). `bench_fast/` and its aggregate `cost_rows_fast.json` are the rows in the paper, measured on 11 November 2026 with the fast host driver. `bench/` and `cost_rows.json` are the earlier measurement with the first driver. `fastcheck/`, `testA/` and `testB/` are the checks of the fast driver.
 
 ---
 
 ## 6) Details the Paper Leaves to This Repository
 
-The NICE 2027 paper keeps the method and the results. Everything below is what it leaves out: the training protocol, the calibration procedure, the deployment environment, the control-channel and marker internals, the fidelity tally behind Table II, the hardware readouts behind Table III, and the scope of the synaptic-operation count.
+The NICE 2027 paper keeps the method and the results. Everything below is what it leaves out: the training protocol, the calibration procedure, the deployment environment, the control-channel and marker internals, the fidelity tally behind Table II, the hardware readouts behind Table IV, and the scope of the synaptic-operation count.
 
 ### 6.1 Training protocol
 
 - **Data.** CIFAR-10 with a fixed 90%/10% training–validation split inside the original 50,000 training images (45,000 for training, 5,000 for validation). The 10,000-image test set is held out from every training and selection decision. The checkpoint with the highest validation accuracy is kept. The QCFS reference code instead trains on all 50,000 training images and keeps the checkpoint with the best test accuracy, so holding out the validation split for selection is the one departure from its protocol.
 - **Recipe (both stages, both experiments).** SGD with momentum 0.9, weight decay 5e-4, batch size 300, learning rate 0.1 with cosine annealing over 300 epochs, and the QCFS augmentation (random crops, horizontal flips, AutoAugment, Cutout). Deterministic kernels (`--det`) throughout.
 - **QCFS–ActQ comparison (Table I).** Ten paired seeds per setting with matched initialization, data order and rounding convention, at `L` in {3, 15, 255} (the 2-, 4- and 8-bit grids, `L = 2^b - 1`).
-- **Two-stage QAT (Tables II and III).** Stage 1 is activation-only QCFS from random initialization at the target `L`, with activation ranges initialized from the first batch's 99th percentile of positive pre-activations and, for `L <= 2`, learning rate 0.05 for stability. Stage 2 trains weights, biases and ranges jointly for 30 epochs from learning rate 0.003 with the other settings unchanged, recomputing each integer threshold from its layer's weights in every forward pass (`eps = 1e-12`). At the stage transition any negative QCFS range is made positive without changing the network function: the layer's weights and bias and the next layer's weights are negated and the range replaced by its absolute value (the record field `sign_canonicalized_layers` lists them). Training places no upper cap on the thresholds by default; the per-layer values are in each record's `thresholds`.
+- **Two-stage QAT (Tables II to IV).** Stage 1 is activation-only QCFS from random initialization at the target `L`, with activation ranges initialized from the first batch's 99th percentile of positive pre-activations and, for `L <= 2`, learning rate 0.05 for stability. Stage 2 trains weights, biases and ranges jointly for 30 epochs from learning rate 0.003 with the other settings unchanged, recomputing each integer threshold from its layer's weights in every forward pass (`eps = 1e-12`). At the stage transition any negative QCFS range is made positive without changing the network function: the layer's weights and bias and the next layer's weights are negated and the range replaced by its absolute value (the record field `sign_canonicalized_layers` lists them). Training places no upper cap on the thresholds by default; the per-layer values are in each record's `thresholds`.
 - **Input and weights.** INT8 weights, 5-bit pixel codes (`k = 5`) sent as bit planes, which bounds the first layer's weight range to ±7 (`±floor(127 / 2^(k-1))`).
 - **Bias frames.** Hidden layers receive their bias as event frames on a dedicated channel, one frame per presentation. Classifier kernels covering the full input map use distinct kernel positions for the frames, which allows different increments per frame and a finer bias quantization step.
 
@@ -201,18 +207,22 @@ The NICE 2027 paper keeps the method and the results. Everything below is what i
 
 From `results/validate/campaign/specksim_fidelity.json` (Specksim, full test set, three seeds, every neuron and every step compared with the integer reference; see `scripts/aggregate_specksim.py`):
 
-| Network | Schedule | Images | Neuron-steps | Spike or state mismatches | Ceiling events | Floor events | Images with a range event | Decisions changed |
+| Network | Schedule | Images | Neuron-steps | Spike or state mismatches | Ceiling events | Floor events | Saturation events | Decisions changed |
 |---|---|---|---|---|---|---|---|---|
 | VGG-16 | per-step control | 180,000 | 5.38e11 | 0 | 1 (L = 32) | 0 | 1 | 0 |
 | VGG-16 | completion | 180,000 | 5.38e11 | 0 | 9,983 | 0 | 2,156 (2,102 at L = 4) | 1 |
 | VGG-9 | per-step control | 180,000 | 1.05e11 | 0 | 0 | 0 | 0 | 0 |
 | VGG-9 | completion | 180,000 | 1.05e11 | 0 | 4 | 0 | 4 | 0 |
 
-Under per-step control the single ceiling event is the one place where the integer reference departs from the paper's Eq. (1); the decision was unchanged. Under completion the stored window exceeded the ceiling in 2,160 inferences in all, and changed one decision. Completion equals the quantized ANN (`ANN_q`) in every seed wherever the range condition held. On the Speck2f kit every controlled test-set inference matched its reference in every spike, state and decision with no range violation (`results/exec/`). In the cost benchmark behind the paper every controlled run matched (2,400 runs, `results/cost/bench_fast`), and the fast driver matched in all 3,750 controlled runs made with it, including 200 different test images per row (`results/cost/fastcheck`). The earlier benchmark with the first driver had one completion run at `T = 32` with a spike mismatch and the decision unchanged (`results/cost/bench`).
+Under per-step control the single ceiling event is the one place where the integer reference departs from the paper's Eq. (1); the decision was unchanged. Under completion the stored window reached the ceiling in 2,160 inferences in all, and changed one decision. Completion equals the quantized ANN (`ANN_q`) in every seed wherever the range condition held. On the Speck2f kit every controlled test-set inference matched its reference in every spike, state and decision with no range violation (`results/exec/`). In the cost benchmark behind the paper every controlled run matched (2,400 runs, `results/cost/bench_fast`), and the fast driver matched in all 3,750 controlled runs made with it, including 200 different test images per row (`results/cost/fastcheck`). The earlier benchmark with the first driver had one completion run at `T = 32` with a spike mismatch and the decision unchanged (`results/cost/bench`).
+
+A saturation event, as the paper counts it, is an inference in which a membrane state reached the ceiling `U_max` (32,767). The neuron then fires once and resets to zero, as on the chip, and the integer reference applies the same rule, so the counts still match while that neuron departs from the exact result. The floor clamp never occurred under controlled execution.
+
+The event-triggered entries of Table II compare every neuron's whole-run spike count with the per-step integer SNN's window total (`Speck/run/compare.py:native_check`), in Specksim (`--schedule native --fast`, tallied by `scripts/aggregate_native_counts.py`) and on the kit (the `native` shards in `results/exec/campaign`). For VGG-9, 46.9% of the counts differ in Specksim over 180,000 inferences and 47.5% on the kit, and in both about two thirds of the decisions differ from the per-step SNN.
 
 The per-layer deployed thresholds are printed by `Speck/run/export_layers.py` at export time, and the per-layer, per-step ceiling and floor counts are in the runner's saturation record of each campaign shard. The stage-2 training records (`results/stage2/*_qat_bnref.json`, field `calibration`) hold the 1,000-image membrane extremes of the trained network before export normalization.
 
-### 6.6 Hardware readouts behind Table III
+### 6.6 Hardware readouts behind Table IV
 
 - Increasing `T` from 8 to 32 under completion multiplies inference time by 3.56 and inference energy by 3.66 while mean power rises by 2.8%.
 - At `T = 2`, native execution performs 91% more synaptic operations than completion, and completion uses 40% less inference energy despite taking longer.
