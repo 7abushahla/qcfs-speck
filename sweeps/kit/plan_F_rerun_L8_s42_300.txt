@@ -1,0 +1,1 @@
+results/validate/campaign/test_vgg9fc_L8_s42.pt 8 step 300 100
