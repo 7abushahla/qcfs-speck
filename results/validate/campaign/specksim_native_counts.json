@@ -1,0 +1,174 @@
+{
+ "rows": [
+  {
+   "arch": "vgg16",
+   "L": 1,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 8540460000,
+   "mismatch_pct": 42.07,
+   "decisions_differing_pct": 89.88
+  },
+  {
+   "arch": "vgg16",
+   "L": 2,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 8540460000,
+   "mismatch_pct": 49.3,
+   "decisions_differing_pct": 89.73
+  },
+  {
+   "arch": "vgg16",
+   "L": 4,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 8540460000,
+   "mismatch_pct": 43.51,
+   "decisions_differing_pct": 87.7
+  },
+  {
+   "arch": "vgg16",
+   "L": 8,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 8540460000,
+   "mismatch_pct": 40.99,
+   "decisions_differing_pct": 85.68
+  },
+  {
+   "arch": "vgg16",
+   "L": 16,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 8540460000,
+   "mismatch_pct": 42.02,
+   "decisions_differing_pct": 75.72
+  },
+  {
+   "arch": "vgg16",
+   "L": 32,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 8540460000,
+   "mismatch_pct": 43.06,
+   "decisions_differing_pct": 39.04
+  },
+  {
+   "arch": "vgg9fc",
+   "L": 1,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 1664940000,
+   "mismatch_pct": 45.49,
+   "decisions_differing_pct": 89.53
+  },
+  {
+   "arch": "vgg9fc",
+   "L": 2,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 1664940000,
+   "mismatch_pct": 52.3,
+   "decisions_differing_pct": 88.7
+  },
+  {
+   "arch": "vgg9fc",
+   "L": 4,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 1664940000,
+   "mismatch_pct": 46.16,
+   "decisions_differing_pct": 88.64
+  },
+  {
+   "arch": "vgg9fc",
+   "L": 8,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 1664940000,
+   "mismatch_pct": 45.82,
+   "decisions_differing_pct": 67.12
+  },
+  {
+   "arch": "vgg9fc",
+   "L": 16,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 1664940000,
+   "mismatch_pct": 45.55,
+   "decisions_differing_pct": 43.26
+  },
+  {
+   "arch": "vgg9fc",
+   "L": 32,
+   "images_per_seed": {
+    "42": 10000,
+    "43": 10000,
+    "44": 10000
+   },
+   "images": 30000,
+   "neuron_counts": 1664940000,
+   "mismatch_pct": 46.32,
+   "decisions_differing_pct": 22.85
+  }
+ ],
+ "summary": {
+  "vgg16": {
+   "images": 180000,
+   "neuron_counts": 51242760000,
+   "mismatch_pct": 43.49,
+   "decisions_differing_pct": 77.96
+  },
+  "vgg9fc": {
+   "images": 180000,
+   "neuron_counts": 9989640000,
+   "mismatch_pct": 46.94,
+   "decisions_differing_pct": 66.68
+  }
+ }
+}
