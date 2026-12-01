@@ -1,4 +1,4 @@
-# Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution
+# From QCFS to Speck: ANN-to-SNN Conversion for Event-Triggered Neuromorphic Hardware
 
 _Hamza A. Abushahla, Dr. Mohamed I. AlHajri, and Dr. Yahya Zweiri_
 
