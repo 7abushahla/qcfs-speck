@@ -2,7 +2,7 @@
 
 _Hamza A. Abushahla, Dr. Mohamed I. AlHajri, and Dr. Yahya Zweiri_
 
-This repository contains the code, configurations and measured results for the paper "Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution", submitted to the Neuro-Inspired Computational Elements Conference (NICE 2027).
+This repository contains the code, configurations and measured results for the paper "Quantization-Aware ANN-to-SNN Conversion for Event-Triggered Neuromorphic Execution".
 
 <div align="center">
   <img src="figs/overview.png" width="100%" alt="Overview of the proposed low-T conversion framework" />
