@@ -73,10 +73,8 @@ parser.add_argument('--asym-weights', action='store_true', default=False,
                     help='Use asymmetric weight quantization (with zero-point z). '
                          'Default is symmetric (z=0), which is standard for weights.')
 parser.add_argument('--resume', default='', type=str,
-                    help='Path to a .pth checkpoint to load model weights from before training. '
-                         'Only weights are restored — optimizer and LR schedule start fresh. '
-                         'Use for PASCAL Phase B: load the Phase A warmup checkpoint, '
-                         'then pass --L-list to switch to mixed-precision and fine-tune.')
+                    help='Load model weights from a .pth checkpoint before training. '
+                         'The optimizer and learning rate schedule start fresh.')
 
 args = parser.parse_args()
 
